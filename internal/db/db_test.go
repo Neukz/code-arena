@@ -333,11 +333,9 @@ func TestSubmissionResults(t *testing.T) {
 		t.Fatalf("GetTestCasesByProblemID: %v", err)
 	}
 
-	var hiddenID pgtype.UUID
 	var foundHidden bool
 	for _, tc := range hiddenCases {
 		if tc.IsHidden {
-			hiddenID = tc.ID
 			foundHidden = true
 		}
 		if err := queries.UpsertSubmissionResult(ctx, db.UpsertSubmissionResultParams{
@@ -363,10 +361,27 @@ func TestSubmissionResults(t *testing.T) {
 	}
 
 	for _, r := range results {
-		if r.TestCaseID == hiddenID {
-			if !r.IsHidden {
-				t.Errorf("expected hidden case to be marked hidden")
+		var tc db.TestCase
+		var found bool
+		for _, candidate := range hiddenCases {
+			if candidate.ID == r.TestCaseID {
+				tc = candidate
+				found = true
+				break
 			}
+		}
+		if !found {
+			t.Errorf("result test case %v not found among problem test cases", r.TestCaseID)
+			continue
+		}
+		if r.IsHidden != tc.IsHidden {
+			t.Errorf("is_hidden = %v, want %v for test case %s", r.IsHidden, tc.IsHidden, tc.Name)
+		}
+		if r.Input != tc.Input {
+			t.Errorf("input = %q, want %q for test case %s", r.Input, tc.Input, tc.Name)
+		}
+		if r.ExpectedOutput != tc.ExpectedOutput {
+			t.Errorf("expected_output = %q, want %q for test case %s", r.ExpectedOutput, tc.ExpectedOutput, tc.Name)
 		}
 	}
 }

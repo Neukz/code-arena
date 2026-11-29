@@ -679,6 +679,11 @@ func TestGetSubmission_Pending(t *testing.T) {
 			CreatedAt:  pgtype.Timestamptz{Time: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC), Valid: true},
 			UpdatedAt:  pgtype.Timestamptz{Time: time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC), Valid: true},
 		},
+		problemByID: db.Problem{
+			ID:    uid,
+			Slug:  "two-sum",
+			Title: "Two Sum",
+		},
 	}
 
 	h := makeHandler(store, &queue.StubPublisher{})
@@ -701,6 +706,12 @@ func TestGetSubmission_Pending(t *testing.T) {
 	}
 	if body.ID != uid.String() {
 		t.Fatalf("expected id %s, got %s", uid.String(), body.ID)
+	}
+	if body.ProblemSlug != "two-sum" {
+		t.Fatalf("expected problem_slug two-sum, got %s", body.ProblemSlug)
+	}
+	if body.ProblemTitle != "Two Sum" {
+		t.Fatalf("expected problem_title Two Sum, got %s", body.ProblemTitle)
 	}
 	if body.Status != "pending" {
 		t.Fatalf("expected status pending, got %s", body.Status)
@@ -728,6 +739,11 @@ func TestGetSubmission_Completed(t *testing.T) {
 			UpdatedAt:      pgtype.Timestamptz{Time: time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC), Valid: true},
 			CompletedAt:    pgtype.Timestamptz{Time: completedAt, Valid: true},
 		},
+		problemByID: db.Problem{
+			ID:    uid,
+			Slug:  "two-sum",
+			Title: "Two Sum",
+		},
 		submissionResultsBySubmissionID: []db.GetSubmissionResultsBySubmissionIDRow{
 			{
 				ID:              resultID,
@@ -739,6 +755,8 @@ func TestGetSubmission_Completed(t *testing.T) {
 				ExecutionTimeMs: pgtype.Int4{Int32: 42, Valid: true},
 				MemoryUsedMb:    pgtype.Int4{Int32: 16, Valid: true},
 				Name:            "Sample 1",
+				Input:           "2 7 11 15\n9",
+				ExpectedOutput:  "0 1",
 				IsHidden:        false,
 			},
 		},
@@ -780,6 +798,12 @@ func TestGetSubmission_Completed(t *testing.T) {
 	if body.Results[0].Stdout != "0 1" {
 		t.Fatalf("unexpected stdout: %s", body.Results[0].Stdout)
 	}
+	if body.Results[0].Input == nil || *body.Results[0].Input != "2 7 11 15\n9" {
+		t.Fatalf("expected input to be present, got %v", body.Results[0].Input)
+	}
+	if body.Results[0].ExpectedOutput == nil || *body.Results[0].ExpectedOutput != "0 1" {
+		t.Fatalf("expected expected_output to be present, got %v", body.Results[0].ExpectedOutput)
+	}
 	if body.Results[0].ExecutionTimeMs == nil || *body.Results[0].ExecutionTimeMs != 42 {
 		t.Fatalf("expected execution_time_ms 42, got %v", body.Results[0].ExecutionTimeMs)
 	}
@@ -801,6 +825,11 @@ func TestGetSubmission_HidesHiddenCaseOutput(t *testing.T) {
 			CreatedAt:      pgtype.Timestamptz{Time: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC), Valid: true},
 			UpdatedAt:      pgtype.Timestamptz{Time: time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC), Valid: true},
 		},
+		problemByID: db.Problem{
+			ID:    uid,
+			Slug:  "two-sum",
+			Title: "Two Sum",
+		},
 		submissionResultsBySubmissionID: []db.GetSubmissionResultsBySubmissionIDRow{
 			{
 				ID:              resultID,
@@ -811,6 +840,8 @@ func TestGetSubmission_HidesHiddenCaseOutput(t *testing.T) {
 				Stderr:          pgtype.Text{String: "secret err", Valid: true},
 				ExecutionTimeMs: pgtype.Int4{Int32: 10, Valid: true},
 				Name:            "Hidden 1",
+				Input:           "secret input",
+				ExpectedOutput:  "secret expected",
 				IsHidden:        true,
 			},
 		},
@@ -842,6 +873,12 @@ func TestGetSubmission_HidesHiddenCaseOutput(t *testing.T) {
 	}
 	if body.Results[0].Stderr != "" {
 		t.Fatalf("expected hidden stderr to be empty, got %s", body.Results[0].Stderr)
+	}
+	if body.Results[0].Input != nil {
+		t.Fatalf("expected hidden input to be omitted, got %v", *body.Results[0].Input)
+	}
+	if body.Results[0].ExpectedOutput != nil {
+		t.Fatalf("expected hidden expected_output to be omitted, got %v", *body.Results[0].ExpectedOutput)
 	}
 }
 

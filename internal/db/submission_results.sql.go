@@ -23,6 +23,8 @@ SELECT
     r.memory_used_mb,
     r.created_at,
     t.name,
+    t.input,
+    t.expected_output,
     t.is_hidden
 FROM submission_results r
 JOIN test_cases t ON r.test_case_id = t.id
@@ -41,6 +43,8 @@ type GetSubmissionResultsBySubmissionIDRow struct {
 	MemoryUsedMb    pgtype.Int4
 	CreatedAt       pgtype.Timestamptz
 	Name            string
+	Input           string
+	ExpectedOutput  string
 	IsHidden        bool
 }
 
@@ -64,6 +68,8 @@ func (q *Queries) GetSubmissionResultsBySubmissionID(ctx context.Context, submis
 			&i.MemoryUsedMb,
 			&i.CreatedAt,
 			&i.Name,
+			&i.Input,
+			&i.ExpectedOutput,
 			&i.IsHidden,
 		); err != nil {
 			return nil, err

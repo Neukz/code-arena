@@ -6,6 +6,7 @@ import type {
   ListProblemsResponse,
   ProblemDetail,
   ProblemListItem,
+  SubmissionStatusResponse,
 } from "@/types";
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8080";
@@ -79,4 +80,12 @@ export async function createSubmission(
   request: CreateSubmissionRequest,
 ): Promise<CreateSubmissionResponse> {
   return post<CreateSubmissionResponse>("/api/v1/submissions", request);
+}
+
+export async function getSubmission(
+  id: string,
+): Promise<SubmissionStatusResponse> {
+  return get<SubmissionStatusResponse>(
+    `/api/v1/submissions/${encodeURIComponent(id)}`,
+  );
 }

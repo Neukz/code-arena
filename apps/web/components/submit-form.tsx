@@ -7,6 +7,12 @@ import { LanguageSelect } from "./language-select";
 import { createSubmission } from "@/lib/api";
 import type { Language, ProblemDetail } from "@/types";
 
+const LANGUAGE_STORAGE_KEY = "codearena:language";
+
+function draftKey(problemId: string): string {
+  return `codearena:draft:${problemId}`;
+}
+
 export function SubmitForm({
   problem,
   languages,
@@ -15,10 +21,33 @@ export function SubmitForm({
   languages: Language[];
 }) {
   const router = useRouter();
-  const [languageId, setLanguageId] = useState<string>(languages[0]?.id ?? "");
-  const [code, setCode] = useState("");
+  const [languageId, setLanguageId] = useState<string>(() => {
+    if (typeof window === "undefined") {
+      return languages[0]?.id ?? "";
+    }
+    const stored = sessionStorage.getItem(LANGUAGE_STORAGE_KEY);
+    return stored && languages.some((l) => l.id === stored)
+      ? stored
+      : (languages[0]?.id ?? "");
+  });
+  const [code, setCode] = useState(() => {
+    if (typeof window === "undefined") {
+      return "";
+    }
+    return sessionStorage.getItem(draftKey(problem.id)) ?? "";
+  });
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  function handleCodeChange(value: string) {
+    setCode(value);
+    sessionStorage.setItem(draftKey(problem.id), value);
+  }
+
+  function handleLanguageChange(value: string) {
+    setLanguageId(value);
+    sessionStorage.setItem(LANGUAGE_STORAGE_KEY, value);
+  }
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -51,7 +80,7 @@ export function SubmitForm({
         <LanguageSelect
           languages={languages}
           value={languageId}
-          onChange={setLanguageId}
+          onChange={handleLanguageChange}
         />
         <button
           type="submit"
@@ -66,7 +95,7 @@ export function SubmitForm({
         <CodeEditor
           language={monacoLanguage(languageId, languages)}
           value={code}
-          onChange={setCode}
+          onChange={handleCodeChange}
         />
       </div>
 

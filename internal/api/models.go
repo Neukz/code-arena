@@ -65,6 +65,8 @@ type CreateSubmissionResponse struct {
 type SubmissionStatusResponse struct {
 	ID             string                 `json:"id" validate:"required"`
 	ProblemID      string                 `json:"problem_id" validate:"required"`
+	ProblemSlug    string                 `json:"problem_slug" validate:"required"`
+	ProblemTitle   string                 `json:"problem_title" validate:"required"`
 	LanguageID     string                 `json:"language_id" validate:"required"`
 	Status         string                 `json:"status" validate:"required"`
 	OverallVerdict string                 `json:"overall_verdict,omitempty"`
@@ -76,14 +78,17 @@ type SubmissionStatusResponse struct {
 }
 
 // SubmissionTestResult is a single test case result in the submission status response.
+// Input and ExpectedOutput are omitted for hidden test cases, like Stdout and Stderr.
 type SubmissionTestResult struct {
-	TestCaseID      string `json:"test_case_id" validate:"required"`
-	Name            string `json:"name" validate:"required"`
-	Verdict         string `json:"verdict" validate:"required"`
-	Stdout          string `json:"stdout,omitempty"`
-	Stderr          string `json:"stderr,omitempty"`
-	ExecutionTimeMs *int32 `json:"execution_time_ms,omitempty"`
-	MemoryUsedMb    *int32 `json:"memory_used_mb,omitempty"`
+	TestCaseID      string  `json:"test_case_id" validate:"required"`
+	Name            string  `json:"name" validate:"required"`
+	Verdict         string  `json:"verdict" validate:"required"`
+	Input           *string `json:"input,omitempty"`
+	ExpectedOutput  *string `json:"expected_output,omitempty"`
+	Stdout          string  `json:"stdout,omitempty"`
+	Stderr          string  `json:"stderr,omitempty"`
+	ExecutionTimeMs *int32  `json:"execution_time_ms,omitempty"`
+	MemoryUsedMb    *int32  `json:"memory_used_mb,omitempty"`
 }
 
 // ErrorResponse is the documented error response shape.

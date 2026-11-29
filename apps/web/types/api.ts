@@ -455,12 +455,16 @@ export interface components {
             language_id: string;
             overall_verdict?: string;
             problem_id: string;
+            problem_slug: string;
+            problem_title: string;
             results: components["schemas"]["api.SubmissionTestResult"][];
             status: string;
             updated_at: string;
         };
         "api.SubmissionTestResult": {
             execution_time_ms?: number;
+            expected_output?: string;
+            input?: string;
             memory_used_mb?: number;
             name: string;
             stderr?: string;
