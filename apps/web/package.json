@@ -17,7 +17,7 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "next typegen && tsc --noEmit",
     "generate:api": "swagger2openapi ../../openapi/swagger.yaml -o ../../openapi/openapi.yaml && openapi-typescript ../../openapi/openapi.yaml -o types/api.ts",
     "test": "vitest run"
   },
