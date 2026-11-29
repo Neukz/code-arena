@@ -363,6 +363,13 @@ func (h *Handler) getSubmission(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	problem, err := h.store.GetProblemByID(ctx, submission.ProblemID)
+	if err != nil {
+		h.log.Error("failed to get submission problem", slog.String("id", idParam), slog.String("error", err.Error()))
+		h.writeError(w, http.StatusInternalServerError, "internal_error", "failed to get submission")
+		return
+	}
+
 	results, err := h.store.GetSubmissionResultsBySubmissionID(ctx, id)
 	if err != nil {
 		h.log.Error("failed to get submission results", slog.String("id", idParam), slog.String("error", err.Error()))
@@ -373,6 +380,8 @@ func (h *Handler) getSubmission(w http.ResponseWriter, r *http.Request) {
 	resp := SubmissionStatusResponse{
 		ID:             pgUUIDToString(submission.ID),
 		ProblemID:      pgUUIDToString(submission.ProblemID),
+		ProblemSlug:    problem.Slug,
+		ProblemTitle:   problem.Title,
 		LanguageID:     submission.LanguageID,
 		Status:         string(submission.Status),
 		OverallVerdict: pgVerdictToString(submission.OverallVerdict),
@@ -392,6 +401,8 @@ func (h *Handler) getSubmission(w http.ResponseWriter, r *http.Request) {
 			MemoryUsedMb:    pgInt4ToPtr(row.MemoryUsedMb),
 		}
 		if !row.IsHidden {
+			tr.Input = &row.Input
+			tr.ExpectedOutput = &row.ExpectedOutput
 			tr.Stdout = pgTextToString(row.Stdout)
 			tr.Stderr = pgTextToString(row.Stderr)
 		}

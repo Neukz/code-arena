@@ -143,6 +143,10 @@ definitions:
         type: string
       problem_id:
         type: string
+      problem_slug:
+        type: string
+      problem_title:
+        type: string
       results:
         items:
           $ref: '#/definitions/api.SubmissionTestResult'
@@ -156,6 +160,8 @@ definitions:
     - id
     - language_id
     - problem_id
+    - problem_slug
+    - problem_title
     - results
     - status
     - updated_at
@@ -164,6 +170,10 @@ definitions:
     properties:
       execution_time_ms:
         type: integer
+      expected_output:
+        type: string
+      input:
+        type: string
       memory_used_mb:
         type: integer
       name:

@@ -23,6 +23,8 @@ SELECT
     r.memory_used_mb,
     r.created_at,
     t.name,
+    t.input,
+    t.expected_output,
     t.is_hidden
 FROM submission_results r
 JOIN test_cases t ON r.test_case_id = t.id
