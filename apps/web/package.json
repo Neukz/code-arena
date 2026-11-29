@@ -5,13 +5,21 @@
   "engines": {
     "node": ">=24.20.0"
   },
+  "devEngines": {
+    "runtime": {
+      "name": "node",
+      "version": ">=24.20.0",
+      "onFail": "download"
+    }
+  },
   "scripts": {
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
     "typecheck": "tsc --noEmit",
-    "generate:api": "swagger2openapi ../../openapi/swagger.yaml -o ../../openapi/openapi.yaml && openapi-typescript ../../openapi/openapi.yaml -o types/api.ts"
+    "generate:api": "swagger2openapi ../../openapi/swagger.yaml -o ../../openapi/openapi.yaml && openapi-typescript ../../openapi/openapi.yaml -o types/api.ts",
+    "test": "vitest run"
   },
   "dependencies": {
     "@monaco-editor/react": "^4.7.0",

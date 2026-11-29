@@ -8,6 +8,13 @@ tasks:
     cmds:
       - go build ./...
 
+  images:
+    desc: Build sandbox executor images
+    cmds:
+      - docker build -t codearena/executor-python:latest ./executor-images/python
+      - docker build -t codearena/executor-javascript:latest ./executor-images/javascript
+      - docker build -t codearena/executor-go:latest ./executor-images/go
+
   test:
     desc: Run all Go tests
     cmds:

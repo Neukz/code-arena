@@ -52,6 +52,32 @@ jobs:
       - name: Test
         run: go test ./...
 
+  web:
+    name: Web - lint, typecheck, test, build
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/web
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Install pnpm and Node.js
+        uses: pnpm/setup@v3
+        with:
+          working-directory: apps/web
+          cache: true
+          require-lockfile: true
+      - name: Lint
+        run: pnpm lint
+      - name: Typecheck
+        run: pnpm typecheck
+      - name: Test
+        run: pnpm test
+      - name: Build
+        run: pnpm build
+
   docker-compose:
     name: Docker Compose - validate config
     runs-on: ubuntu-latest
