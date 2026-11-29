@@ -30,8 +30,7 @@ tasks:
 
   test:
     desc: Run all tests
-    deps: [go:test]
-    # web:test will be added once frontend tests are wired (Task 20).
+    deps: [go:test, web:test]
 
   lint:
     desc: Lint all code
@@ -51,9 +50,11 @@ tasks:
     cmds:
       - task go:build
       - task go:lint
+      - task go:images
       - task go:test
       - task web:typecheck
       - task web:lint
+      - task web:test
       - task web:build
       - task compose:config
 
