@@ -65,17 +65,6 @@ func migrationDir() string {
 	return filepath.Join(projectRoot, dir)
 }
 
-func seedProblemsPath() string {
-	p := os.Getenv("SEED_PROBLEMS_PATH")
-	if p == "" {
-		p = "scripts/seed_problems.sql"
-	}
-	if filepath.IsAbs(p) {
-		return p
-	}
-	return filepath.Join(projectRoot, p)
-}
-
 func runMigrations(t *testing.T, connStr string) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
@@ -93,22 +82,6 @@ func runMigrations(t *testing.T, connStr string) {
 		time.Sleep(500 * time.Millisecond)
 	}
 	t.Fatalf("failed to run migrations after retries: %v\n%s", err, out)
-}
-
-func loadSeed(t *testing.T, pool *pgxpool.Pool) {
-	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-
-	seedSQL, err := os.ReadFile(seedProblemsPath())
-	if err != nil {
-		t.Fatalf("failed to read seed file: %v", err)
-	}
-
-	_, err = pool.Exec(ctx, string(seedSQL))
-	if err != nil {
-		t.Fatalf("failed to execute seed sql: %v", err)
-	}
 }
 
 func setup(t *testing.T) (*db.Queries, func()) {
@@ -130,7 +103,6 @@ func setup(t *testing.T) (*db.Queries, func()) {
 	}
 
 	runMigrations(t, connStr)
-	loadSeed(t, pool)
 
 	cleanup := func() {
 		pool.Close()
