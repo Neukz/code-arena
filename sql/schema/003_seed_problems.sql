@@ -1,5 +1,5 @@
--- Sample problems and test cases for local development and integration tests.
--- Load after running goose migrations.
+-- +goose Up
+-- Sample problems and test cases.
 
 WITH two_sum AS (
     INSERT INTO problems (slug, title, description, difficulty)
@@ -32,3 +32,7 @@ INSERT INTO test_cases (problem_id, name, input, expected_output, is_hidden, dis
 SELECT id, 'Sample 1', 'hello', 'olleh', false, 0 FROM reverse_string
 UNION ALL
 SELECT id, 'Hidden 1', 'world', 'dlrow', true, 10 FROM reverse_string;
+
+-- +goose Down
+-- Test cases are removed by ON DELETE CASCADE.
+DELETE FROM problems WHERE slug IN ('two-sum', 'reverse-string');
