@@ -4,8 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
 	"time"
 
 	"github.com/moby/moby/client"
@@ -55,27 +53,11 @@ type RunRequest struct {
 	Resources   Resources
 }
 
-// Run creates a fresh sandbox container, compiles the source once if a compile
+// Run creates a fresh sandbox container, writes the source into it, compiles once if a compile
 // command is provided, executes every test case sequentially, and removes the
 // container. It returns partial results if a test case times out.
 func (r *Runner) Run(ctx context.Context, req RunRequest) ([]TestResult, error) {
-	tmpDir, err := os.MkdirTemp("", "codearena-sandbox-*")
-	if err != nil {
-		return nil, fmt.Errorf("create temp dir: %w", err)
-	}
-	defer func() {
-		_ = os.RemoveAll(tmpDir)
-	}()
-
-	sourcePath := filepath.Join(tmpDir, filepath.Base(req.SandboxPath))
-	// World-readable so the sandbox user can read the bind-mounted
-	// source file regardless of the host user's UID.
-	// #nosec G306
-	if err := os.WriteFile(sourcePath, []byte(req.SourceCode), 0444); err != nil {
-		return nil, fmt.Errorf("write source file: %w", err)
-	}
-
-	cid, err := r.mgr.create(ctx, req.Image, sourcePath, req.SandboxPath, req.Resources)
+	cid, err := r.mgr.create(ctx, req.Image, req.Resources)
 	if err != nil {
 		return nil, fmt.Errorf("create sandbox: %w", err)
 	}
@@ -83,6 +65,10 @@ func (r *Runner) Run(ctx context.Context, req RunRequest) ([]TestResult, error) 
 
 	if err := r.mgr.start(ctx, cid); err != nil {
 		return nil, fmt.Errorf("start sandbox: %w", err)
+	}
+
+	if err := r.writeSource(ctx, cid, req); err != nil {
+		return nil, err
 	}
 
 	// Compile once, then reuse the artifact for every test case.
@@ -108,4 +94,22 @@ func (r *Runner) Run(ctx context.Context, req RunRequest) ([]TestResult, error) 
 		}
 	}
 	return results, nil
+}
+
+// writeSource streams the source code over exec stdin into the container's /sandbox tmpfs.
+// No host path is involved, so it works when the worker itself runs in a container.
+func (r *Runner) writeSource(ctx context.Context, cid string, req RunRequest) error {
+	// The path is passed as $0 so it is never interpolated into the shell script.
+	cmd := []string{"sh", "-c", `cat > "$0"`, req.SandboxPath}
+	res, err := r.mgr.exec(ctx, cid, cmd, req.SourceCode, req.Timeout)
+	if err != nil {
+		return fmt.Errorf("write source: %w", err)
+	}
+	if res.TimeLimitExceeded {
+		return errors.New("write source: timed out")
+	}
+	if res.ExitCode != 0 {
+		return fmt.Errorf("write source: exit code %d: %s", res.ExitCode, res.Stderr)
+	}
+	return nil
 }

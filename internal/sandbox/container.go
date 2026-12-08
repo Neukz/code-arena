@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/moby/moby/api/types/container"
-	"github.com/moby/moby/api/types/mount"
 	"github.com/moby/moby/client"
 )
 
@@ -30,17 +29,8 @@ func newContainerManager(client client.APIClient) *containerManager {
 }
 
 // create builds and creates a sandbox container. It does not start it.
-func (m *containerManager) create(ctx context.Context, image, sourcePath, sandboxPath string, res Resources) (string, error) {
+func (m *containerManager) create(ctx context.Context, image string, res Resources) (string, error) {
 	hostCfg := hostConfig(res)
-	hostCfg.Mounts = []mount.Mount{
-		{
-			Type:     mount.TypeBind,
-			Source:   sourcePath,
-			Target:   sandboxPath,
-			ReadOnly: true,
-		},
-	}
-
 	cfg := &container.Config{
 		Image: image,
 		// Keep the container alive so multiple execs can reuse it.
