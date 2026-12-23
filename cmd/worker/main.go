@@ -85,7 +85,7 @@ func run() error {
 
 	errCh := make(chan error, 1)
 	go func() {
-		log.Info("starting worker", slog.String("rabbitmq_url", cfg.RabbitMQURL))
+		log.Info("starting worker")
 		errCh <- consumer.Start(listenCtx)
 	}()
 
