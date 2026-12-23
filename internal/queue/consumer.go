@@ -3,6 +3,7 @@ package queue
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"maps"
@@ -12,8 +13,17 @@ import (
 )
 
 // Handler processes a submission job delivered from the jobs queue.
-// A non-nil error signals the job failed and should be retried or dead-lettered.
+// A non-nil error signals the job failed and should be retried or dead-lettered;
+// wrap it with Permanent to dead-letter it without retries.
 type Handler func(ctx context.Context, job models.SubmissionJob) error
+
+// ErrPermanent marks a handler error that a retry cannot fix.
+var ErrPermanent = errors.New("permanent failure")
+
+// Permanent wraps err so the consumer sends the message straight to the DLQ.
+func Permanent(err error) error {
+	return fmt.Errorf("%w: %w", ErrPermanent, err)
+}
 
 // Consumer consumes SubmissionJob messages from the jobs queue with manual ack
 // and a configurable prefetch count. Failed messages are retried up to
@@ -93,7 +103,7 @@ func (c *Consumer) handle(msg amqp.Delivery) {
 	}
 
 	if err := c.handler(context.Background(), job); err != nil {
-		c.handleError(msg, err)
+		c.handleError(msg, job.SubmissionID, err)
 		return
 	}
 
@@ -102,15 +112,22 @@ func (c *Consumer) handle(msg amqp.Delivery) {
 	}
 }
 
-func (c *Consumer) handleError(msg amqp.Delivery, handlerErr error) {
+func (c *Consumer) handleError(msg amqp.Delivery, submissionID string, handlerErr error) {
 	retries := retryCount(msg.Headers)
 	c.log.Error("job handler failed",
+		slog.String("submission_id", submissionID),
 		slog.String("error", handlerErr.Error()),
 		slog.Int("retry_count", retries),
 	)
 
+	if errors.Is(handlerErr, ErrPermanent) {
+		c.log.Error("permanent failure, sending message to dlq without retry", slog.String("submission_id", submissionID))
+		_ = msg.Nack(false, false)
+		return
+	}
+
 	if retries >= c.maxRetries {
-		c.log.Error("max retries exceeded, sending message to dlq")
+		c.log.Error("max retries exceeded, sending message to dlq", slog.String("submission_id", submissionID))
 		_ = msg.Nack(false, false)
 		return
 	}
