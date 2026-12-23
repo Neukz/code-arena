@@ -11,6 +11,7 @@ import (
 
 	"github.com/Neukz/code-arena/internal/db"
 	"github.com/Neukz/code-arena/internal/models"
+	"github.com/Neukz/code-arena/internal/queue"
 	"github.com/Neukz/code-arena/internal/sandbox"
 	"github.com/jackc/pgx/v5/pgtype"
 )
@@ -92,20 +93,24 @@ func (p *Processor) Process(ctx context.Context, job models.SubmissionJob) error
 
 	req, err := p.toRunRequest(job.SourceCode, lang, testCases)
 	if err != nil {
-		return p.markFailed(ctx, submissionID, fmt.Errorf("build run request: %w", err))
+		return p.failPermanently(ctx, submissionID, fmt.Errorf("build run request: %w", err))
 	}
 
 	results, err := p.runner.Run(ctx, req)
 	if err != nil {
 		if errors.Is(err, sandbox.ErrCompileFailed) {
-			return p.handleCompileError(ctx, submissionID, testCases, err)
+			if err := p.handleCompileError(ctx, submissionID, testCases, err); err != nil {
+				return err
+			}
+			p.logProcessed(job.SubmissionID, db.VerdictCompileError, len(testCases))
+			return nil
 		}
 		return p.markFailed(ctx, submissionID, fmt.Errorf("sandbox run: %w", err))
 	}
 
 	tcResults, overall, err := evaluateResults(testCases, results)
 	if err != nil {
-		return p.markFailed(ctx, submissionID, err)
+		return p.failPermanently(ctx, submissionID, err)
 	}
 
 	for _, r := range tcResults {
@@ -128,22 +133,42 @@ func (p *Processor) Process(ctx context.Context, job models.SubmissionJob) error
 		return fmt.Errorf("mark completed: %w", err)
 	}
 
-	p.log.Info("submission processed",
-		slog.String("submission_id", job.SubmissionID),
-		slog.String("overall_verdict", string(overall)),
-		slog.Int("test_cases", len(testCases)),
-	)
+	p.logProcessed(job.SubmissionID, overall, len(testCases))
 	return nil
 }
 
+func (p *Processor) logProcessed(submissionID string, overall db.Verdict, testCases int) {
+	p.log.Info("submission processed",
+		slog.String("submission_id", submissionID),
+		slog.String("overall_verdict", string(overall)),
+		slog.Int("test_cases", testCases),
+	)
+}
+
+// markFailed records the failure and returns err so the job is retried; use it for transient errors.
 func (p *Processor) markFailed(ctx context.Context, id pgtype.UUID, err error) error {
+	if markErr := p.recordFailure(ctx, id, err); markErr != nil {
+		return markErr
+	}
+	return err
+}
+
+// failPermanently records a failure that a retry cannot fix and sends the job straight to the DLQ.
+func (p *Processor) failPermanently(ctx context.Context, id pgtype.UUID, err error) error {
+	if markErr := p.recordFailure(ctx, id, err); markErr != nil {
+		return markErr
+	}
+	return queue.Permanent(err)
+}
+
+func (p *Processor) recordFailure(ctx context.Context, id pgtype.UUID, err error) error {
 	if markErr := p.queries.MarkSubmissionFailed(ctx, db.MarkSubmissionFailedParams{
 		ID:           id,
 		ErrorMessage: pgtype.Text{String: err.Error(), Valid: true},
 	}); markErr != nil {
 		return fmt.Errorf("mark failed: %w", markErr)
 	}
-	return err
+	return nil
 }
 
 func (p *Processor) handleCompileError(ctx context.Context, submissionID pgtype.UUID, testCases []db.TestCase, err error) error {
@@ -246,13 +271,21 @@ type testCaseResult struct {
 }
 
 func evaluateResults(testCases []db.TestCase, results []sandbox.TestResult) ([]testCaseResult, db.Verdict, error) {
-	if len(results) != len(testCases) {
+	// The runner stops at the first time-limit hit, so fewer results are valid only when the last one timed out.
+	stoppedOnTimeout := len(results) > 0 && results[len(results)-1].TimeLimitExceeded
+	if len(results) > len(testCases) || (len(results) < len(testCases) && !stoppedOnTimeout) {
 		return nil, "", fmt.Errorf("result count mismatch: got %d, want %d", len(results), len(testCases))
 	}
 
 	tcResults := make([]testCaseResult, len(testCases))
 	overall := db.VerdictAccepted
 	for i, tc := range testCases {
+		if i >= len(results) {
+			// Never ran after an earlier timeout; recorded as TLE, like compile errors short-circuit all cases.
+			tcResults[i] = testCaseResult{testCaseID: tc.ID, verdict: db.VerdictTimeLimitExceeded}
+			overall = combineVerdicts(overall, db.VerdictTimeLimitExceeded)
+			continue
+		}
 		verdict := verdictForResult(results[i], tc.ExpectedOutput)
 		tcResults[i] = testCaseResult{
 			testCaseID: tc.ID,

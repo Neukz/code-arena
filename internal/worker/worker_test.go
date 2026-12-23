@@ -11,6 +11,7 @@ import (
 
 	"github.com/Neukz/code-arena/internal/db"
 	"github.com/Neukz/code-arena/internal/models"
+	"github.com/Neukz/code-arena/internal/queue"
 	"github.com/Neukz/code-arena/internal/sandbox"
 	"github.com/Neukz/code-arena/internal/worker"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -255,6 +256,97 @@ func TestProcess_TimeLimitExceeded(t *testing.T) {
 	}
 }
 
+func TestProcess_TimeLimitExceededRecordsSkippedCases(t *testing.T) {
+	repo := &stubRepository{
+		submission: db.Submission{Status: db.SubmissionStatusPending},
+		language: db.Language{
+			ID:             "python",
+			DockerImage:    "codearena/executor-python:latest",
+			RunCmd:         "python3 /sandbox/main.py",
+			MemoryLimitMb:  256,
+			TimeoutSeconds: 10,
+		},
+		testCases: []db.TestCase{
+			{ID: testUUID(1), ExpectedOutput: "ok"},
+			{ID: testUUID(2), ExpectedOutput: "ok"},
+			{ID: testUUID(3), ExpectedOutput: "ok"},
+		},
+	}
+	// The runner stops after the timeout on case 2, so case 3 never runs.
+	runner := &stubRunner{
+		results: []sandbox.TestResult{
+			{Stdout: "ok\n"},
+			{TimeLimitExceeded: true, Duration: 10 * time.Second},
+		},
+	}
+
+	p := worker.NewProcessor(repo, runner, discardLogger())
+	if err := p.Process(context.Background(), models.SubmissionJob{
+		SubmissionID: "a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a51",
+		ProblemID:    "a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a52",
+		LanguageID:   "python",
+	}); err != nil {
+		t.Fatalf("Process failed: %v", err)
+	}
+
+	want := []db.Verdict{db.VerdictAccepted, db.VerdictTimeLimitExceeded, db.VerdictTimeLimitExceeded}
+	if len(repo.results) != len(want) {
+		t.Fatalf("got %d results, want %d", len(repo.results), len(want))
+	}
+	for i, w := range want {
+		if repo.results[i].TestCaseID != repo.testCases[i].ID {
+			t.Errorf("result %d test case = %v, want %v", i, repo.results[i].TestCaseID, repo.testCases[i].ID)
+		}
+		if repo.results[i].Verdict != w {
+			t.Errorf("result %d verdict = %v, want %v", i, repo.results[i].Verdict, w)
+		}
+	}
+	if repo.completed == nil || repo.completed.OverallVerdict.Verdict != db.VerdictTimeLimitExceeded {
+		t.Fatalf("expected completed with time_limit_exceeded, got %+v", repo.completed)
+	}
+	if repo.failed != nil {
+		t.Errorf("submission unexpectedly marked failed: %+v", repo.failed)
+	}
+}
+
+func TestProcess_ResultCountMismatchIsPermanent(t *testing.T) {
+	repo := &stubRepository{
+		submission: db.Submission{Status: db.SubmissionStatusPending},
+		language: db.Language{
+			ID:             "python",
+			DockerImage:    "codearena/executor-python:latest",
+			RunCmd:         "python3 /sandbox/main.py",
+			MemoryLimitMb:  256,
+			TimeoutSeconds: 10,
+		},
+		testCases: []db.TestCase{
+			{ID: testUUID(1), ExpectedOutput: "ok"},
+			{ID: testUUID(2), ExpectedOutput: "ok"},
+		},
+	}
+	// Fewer results without a timeout cannot be fixed by a retry.
+	runner := &stubRunner{results: []sandbox.TestResult{{Stdout: "ok"}}}
+
+	p := worker.NewProcessor(repo, runner, discardLogger())
+	err := p.Process(context.Background(), models.SubmissionJob{
+		SubmissionID: "a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a61",
+		ProblemID:    "a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a62",
+		LanguageID:   "python",
+	})
+	if !errors.Is(err, queue.ErrPermanent) {
+		t.Fatalf("expected permanent error so the job skips retries, got %v", err)
+	}
+	if repo.failed == nil {
+		t.Fatal("expected submission to be marked failed")
+	}
+	if got, want := repo.failed.ErrorMessage.String, "result count mismatch: got 1, want 2"; got != want {
+		t.Errorf("stored error = %q, want %q", got, want)
+	}
+	if repo.completed != nil {
+		t.Errorf("submission unexpectedly completed: %+v", repo.completed)
+	}
+}
+
 func TestProcess_CompileError(t *testing.T) {
 	repo := &stubRepository{
 		submission: db.Submission{Status: db.SubmissionStatusPending},
@@ -341,6 +433,9 @@ func TestProcess_SandboxError(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected error")
 	}
+	if errors.Is(err, queue.ErrPermanent) {
+		t.Error("sandbox errors may be transient and must stay retryable")
+	}
 	if repo.failed == nil {
 		t.Fatal("expected submission to be marked failed")
 	}
@@ -405,14 +500,14 @@ func TestRecover_PanicsAreConvertedToErrors(t *testing.T) {
 
 	handler := worker.Recover(panicking, repo, discardLogger())
 	err := handler(context.Background(), models.SubmissionJob{SubmissionID: "a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a91"})
-	if err == nil {
-		t.Fatal("expected error after panic recovery")
-	}
-	if err.Error() != "panic: boom" {
-		t.Errorf("error = %q, want panic: boom", err.Error())
+	if !errors.Is(err, queue.ErrPermanent) {
+		t.Fatalf("expected permanent error after panic recovery, got %v", err)
 	}
 	if repo.failed == nil {
 		t.Fatal("expected submission to be marked failed after panic")
+	}
+	if got := repo.failed.ErrorMessage.String; got != "panic: boom" {
+		t.Errorf("stored error = %q, want panic: boom", got)
 	}
 }
 

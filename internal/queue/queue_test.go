@@ -384,6 +384,66 @@ func TestConsumerRoutesToDLQAfterMaxRetries(t *testing.T) {
 	}
 }
 
+func TestConsumerDeadLettersPermanentErrorsWithoutRetry(t *testing.T) {
+	ctr, url := startRabbitMQ(t)
+	defer func() { _ = ctr.Terminate(context.Background()) }()
+
+	conn, err := amqp.Dial(url)
+	if err != nil {
+		t.Fatalf("failed to dial rabbitmq: %v", err)
+	}
+	defer closeWithErrorCheck(t, conn)
+
+	pub, err := queue.NewPublisher(conn)
+	if err != nil {
+		t.Fatalf("failed to create publisher: %v", err)
+	}
+	defer closeWithErrorCheck(t, pub)
+
+	var calls atomic.Int32
+	handler := func(ctx context.Context, job models.SubmissionJob) error {
+		calls.Add(1)
+		return queue.Permanent(errors.New("bad data"))
+	}
+
+	consumer, err := queue.NewConsumer(conn, handler, discardLogger(), 1, 3)
+	if err != nil {
+		t.Fatalf("failed to create consumer: %v", err)
+	}
+	defer closeWithErrorCheck(t, consumer)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() {
+		_ = consumer.Start(ctx)
+	}()
+
+	job := models.SubmissionJob{
+		SubmissionID: "a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a43",
+		ProblemID:    "a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a44",
+		LanguageID:   "python",
+		SourceCode:   "print(1)",
+	}
+
+	pctx, pcancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer pcancel()
+	if err := pub.Publish(pctx, job); err != nil {
+		t.Fatalf("publish failed: %v", err)
+	}
+
+	if err := waitForQueueMessageCount(t, conn, queue.DLQQueueName, 1); err != nil {
+		t.Fatalf("dlq message count: %v", err)
+	}
+	if err := waitForQueueEmpty(t, conn, queue.QueueName); err != nil {
+		t.Fatalf("main queue not empty: %v", err)
+	}
+	// A message only reaches the DLQ after its last attempt, so the count is final here:
+	// 1 means it skipped retries; the normal path would give 4 (first try + 3 retries).
+	if got := calls.Load(); got != 1 {
+		t.Errorf("handler called %d times, want 1", got)
+	}
+}
+
 func TestConsumerRetriesThenSucceeds(t *testing.T) {
 	ctr, url := startRabbitMQ(t)
 	defer func() { _ = ctr.Terminate(context.Background()) }()

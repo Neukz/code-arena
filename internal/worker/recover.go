@@ -12,8 +12,8 @@ import (
 )
 
 // Recover returns a queue.Handler that recovers from panics in the wrapped handler.
-// On panic, it attempts to mark the submission as failed and returns an error so
-// the message is negatively acknowledged (and eventually dead-lettered).
+// On panic, it attempts to mark the submission as failed and returns a permanent
+// error so the message goes straight to the DLQ; a panic is a bug a retry will not fix.
 func Recover(handler queue.Handler, queries Repository, log *slog.Logger) queue.Handler {
 	return func(ctx context.Context, job models.SubmissionJob) (err error) {
 		defer func() {
@@ -22,12 +22,13 @@ func Recover(handler queue.Handler, queries Repository, log *slog.Logger) queue.
 					slog.String("submission_id", job.SubmissionID),
 					slog.Any("recover", r),
 				)
-				err = fmt.Errorf("panic: %v", r)
+				panicErr := fmt.Errorf("panic: %v", r)
+				err = queue.Permanent(panicErr)
 
 				if id, parseErr := parseUUID(job.SubmissionID); parseErr == nil {
 					if markErr := queries.MarkSubmissionFailed(ctx, db.MarkSubmissionFailedParams{
 						ID:           id,
-						ErrorMessage: pgtype.Text{String: err.Error(), Valid: true},
+						ErrorMessage: pgtype.Text{String: panicErr.Error(), Valid: true},
 					}); markErr != nil {
 						log.Error("failed to mark submission failed after panic",
 							slog.String("submission_id", job.SubmissionID),
