@@ -9,7 +9,12 @@ import type {
   SubmissionStatusResponse,
 } from "@/types";
 
-const API_BASE = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8080";
+// Server components prefer API_INTERNAL_URL (e.g. http://api:8080 in Docker Compose);
+// it is not exposed to the browser bundle, so the browser falls back to the public URL.
+const API_BASE =
+  process.env.API_INTERNAL_URL ||
+  process.env.NEXT_PUBLIC_API_URL ||
+  "http://localhost:8080";
 
 export class ApiError extends Error {
   constructor(
