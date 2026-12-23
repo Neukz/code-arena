@@ -1,3 +1,7 @@
+x-go-env: &go-env
+  DATABASE_URL: postgres://codearena:codearena@postgres:5432/codearena?sslmode=disable
+  RABBITMQ_URL: amqp://codearena:codearena@rabbitmq:5672/
+
 services:
   postgres:
     image: postgres:18.6-alpine
@@ -32,6 +36,108 @@ services:
       timeout: 5s
       retries: 5
       start_period: 5s
+
+  # One-shot: applies goose migrations (schema, languages, sample problems), then exits.
+  migrate:
+    build:
+      context: .
+      target: migrate
+    image: codearena/migrate
+    environment:
+      GOOSE_DBSTRING: postgres://codearena:codearena@postgres:5432/codearena?sslmode=disable
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+
+  # Build-only: the worker starts sandbox containers from these images on the host daemon.
+  # Each container just runs `true` and exits so the worker can wait for the build.
+  executor-python:
+    build: ./executor-images/python
+    image: codearena/executor-python:latest
+    command: ["true"]
+    network_mode: none
+    restart: "no"
+
+  executor-javascript:
+    build: ./executor-images/javascript
+    image: codearena/executor-javascript:latest
+    command: ["true"]
+    network_mode: none
+    restart: "no"
+
+  executor-go:
+    build: ./executor-images/go
+    image: codearena/executor-go:latest
+    command: ["true"]
+    network_mode: none
+    restart: "no"
+
+  api:
+    build:
+      context: .
+      target: api
+    image: codearena/api
+    environment:
+      <<: *go-env
+      CORS_ALLOWED_ORIGINS: http://localhost:3000
+    ports:
+      - "8080:8080"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:8080/readyz"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    restart: unless-stopped
+
+  # No container_name or host port, so it can be scaled: docker compose up --scale worker=N
+  worker:
+    build:
+      context: .
+      target: worker
+    image: codearena/worker
+    environment:
+      <<: *go-env
+      DOCKER_HOST: unix:///var/run/docker.sock
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+      executor-python:
+        condition: service_completed_successfully
+      executor-javascript:
+        condition: service_completed_successfully
+      executor-go:
+        condition: service_completed_successfully
+    restart: unless-stopped
+
+  web:
+    build:
+      context: ./apps/web
+      args:
+        NEXT_PUBLIC_API_URL: http://localhost:8080
+    image: codearena/web
+    environment:
+      API_INTERNAL_URL: http://api:8080
+    ports:
+      - "3000:3000"
+    depends_on:
+      api:
+        condition: service_healthy
+    restart: unless-stopped
 
 volumes:
   postgres_data:

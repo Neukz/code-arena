@@ -1,0 +1,9 @@
+# Allowlist: the Go images only need the module, the mains, internal packages and migrations.
+*
+!go.mod
+!go.sum
+!cmd/
+!internal/
+!sql/
+cmd/Taskfile.yml
+**/*_test.go
