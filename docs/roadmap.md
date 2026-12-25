@@ -28,27 +28,16 @@ Turn the README into what a visitor reads first.
 
 ## Correctness and security
 
-### Consistent status across retries
-
-The worker's status writes do not fit its retries (see [architecture](architecture.md#job-queue)). A transient failure marks the submission `failed` before the retry, and `MarkSubmissionRunning` only updates `pending` rows, so the retry runs while the row says `failed`. The status page stops polling at `failed`, so a retry that succeeds is never shown. A job dead-lettered after status-write errors can leave the row `pending` or `running` for good.
-
-- [ ] A retried submission shows `running` again while it is retried, or stays `running` until the last attempt fails.
-- [ ] Every job that reaches the DLQ leaves its submission `failed` with an error message.
-- [ ] Worker tests cover a transient failure followed by a successful retry, and a dead-lettered job after a status-write error.
-
-**Verify:** `go test ./internal/worker/...`
-**Files:** `sql/queries/submissions.sql`, `internal/worker/processor.go`, `internal/worker/worker_test.go`
-
 ### Confirm retry republishes
 
-To retry a job, the worker publishes a copy with `x-retry-count + 1` and then acks the original (`handleError` in [`internal/queue/consumer.go`](../internal/queue/consumer.go)). The consumer's channel is not in confirm mode and the publish uses `mandatory=false`, so the worker acks the original without knowing whether the broker stored the copy. If the broker crashes before the copy is persisted, or the copy cannot be routed, the job disappears: the original is acked, the copy never arrives, and nothing reaches the DLQ. The submission stays `failed` or `running` with no trace in RabbitMQ.
+To retry a job, the worker publishes a copy with `x-retry-count + 1` and then acks the original (`handleError` in [`internal/queue/consumer.go`](../internal/queue/consumer.go)). The consumer's channel is not in confirm mode and the publish uses `mandatory=false`, so the worker acks the original without knowing whether the broker stored the copy. If the broker crashes before the copy is persisted, or the copy cannot be routed, the job disappears: the original is acked, the copy never arrives, and nothing reaches the DLQ. The submission stays `running` with no trace in RabbitMQ.
 
 - [ ] The consumer channel is in confirm mode; the worker waits for the republished copy's confirmation (`PublishWithDeferredConfirm`) before acking the original, and requeues the original (`nack` with requeue) on a negative or missing confirmation.
 - [ ] Republishes are `mandatory`; a returned, unroutable copy is treated like a failed confirmation.
 - [ ] Requeueing after a failed confirmation or a returned copy is delayed and capped: after a few consecutive failures the job is dead-lettered (or, if that also fails, logged and dropped), so an unhealthy broker or a broken topology cannot make a worker spin on one job.
 - [ ] A queue test covers a failed confirmation: the original is requeued, not lost.
 
-Behaviour change to accept: retries become at-least-once instead of at-most-once. When the worker cannot tell whether the copy was stored (a confirmation times out, or the ack of the original is lost), both copies survive and the job can run twice, possibly on two workers at once, with more attempts than the retry limit. Results stay correct (upserts, a single `completed` transition) but the sandbox work is wasted. Claiming the submission atomically before running it would prevent parallel duplicates: skip the job when `MarkSubmissionRunning` changes no row. That query also changes in [Consistent status across retries](#consistent-status-across-retries), so do the two together.
+Behaviour change to accept: retries become at-least-once instead of at-most-once. When the worker cannot tell whether the copy was stored (a confirmation times out, or the ack of the original is lost), both copies survive and the job can run twice, possibly on two workers at once, with more attempts than the retry limit. Results stay correct (upserts, a single `completed` transition) but the sandbox work is wasted. Claiming the submission atomically before running it would prevent parallel duplicates, but a status check alone cannot do it: a retry finds the row already `running` (see [ADR 0014](adr/0014-mark-failed-on-dead-letter.md)), so the claim needs its own column, such as the claiming attempt's id or a lease expiry (schema change, **ask first**).
 
 Alternative to weigh: quorum queues with a `delivery-limit` count redeliveries in the broker and dead-letter after the limit, so the worker could `nack` with requeue instead of republishing, and the custom retry header goes away. They also support at-least-once dead-lettering, which classic queues do not. This changes the topology, so decide it together with [Dedicated dead-letter exchange](#dedicated-dead-letter-exchange).
 

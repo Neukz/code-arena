@@ -216,6 +216,39 @@ func discardLogger() *slog.Logger {
 	return slog.New(slog.NewTextHandler(io.Discard, nil))
 }
 
+type deadLetter struct {
+	job models.SubmissionJob
+	err error
+}
+
+// recordDeadLetters returns a DeadLetterFunc that sends each call to the returned channel.
+func recordDeadLetters() (queue.DeadLetterFunc, chan deadLetter) {
+	ch := make(chan deadLetter, 10)
+	return func(ctx context.Context, job models.SubmissionJob, err error) {
+		ch <- deadLetter{job: job, err: err}
+	}, ch
+}
+
+func expectDeadLetter(t *testing.T, ch chan deadLetter, job models.SubmissionJob, wantErr string) {
+	t.Helper()
+	select {
+	case got := <-ch:
+		if got.job != job {
+			t.Errorf("dead-lettered job = %+v, want %+v", got.job, job)
+		}
+		if got.err == nil || got.err.Error() != wantErr {
+			t.Errorf("dead-letter error = %v, want %q", got.err, wantErr)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for dead-letter callback")
+	}
+	select {
+	case extra := <-ch:
+		t.Errorf("dead-letter callback called again for %+v", extra.job)
+	default:
+	}
+}
+
 func waitForQueueEmpty(t *testing.T, conn *amqp.Connection, name string) error {
 	t.Helper()
 	ch, err := conn.Channel()
@@ -292,7 +325,7 @@ func TestConsumerAcksOnSuccess(t *testing.T) {
 		return nil
 	}
 
-	consumer, err := queue.NewConsumer(conn, handler, discardLogger(), 1, 3)
+	consumer, err := queue.NewConsumer(conn, handler, nil, discardLogger(), 1, 3)
 	if err != nil {
 		t.Fatalf("failed to create consumer: %v", err)
 	}
@@ -351,7 +384,8 @@ func TestConsumerRoutesToDLQAfterMaxRetries(t *testing.T) {
 		return errors.New("always fail")
 	}
 
-	consumer, err := queue.NewConsumer(conn, handler, discardLogger(), 1, 2)
+	onDeadLetter, deadLetters := recordDeadLetters()
+	consumer, err := queue.NewConsumer(conn, handler, onDeadLetter, discardLogger(), 1, 2)
 	if err != nil {
 		t.Fatalf("failed to create consumer: %v", err)
 	}
@@ -382,6 +416,7 @@ func TestConsumerRoutesToDLQAfterMaxRetries(t *testing.T) {
 	if err := waitForQueueEmpty(t, conn, queue.QueueName); err != nil {
 		t.Fatalf("main queue not empty: %v", err)
 	}
+	expectDeadLetter(t, deadLetters, job, "always fail")
 }
 
 func TestConsumerDeadLettersPermanentErrorsWithoutRetry(t *testing.T) {
@@ -406,7 +441,8 @@ func TestConsumerDeadLettersPermanentErrorsWithoutRetry(t *testing.T) {
 		return queue.Permanent(errors.New("bad data"))
 	}
 
-	consumer, err := queue.NewConsumer(conn, handler, discardLogger(), 1, 3)
+	onDeadLetter, deadLetters := recordDeadLetters()
+	consumer, err := queue.NewConsumer(conn, handler, onDeadLetter, discardLogger(), 1, 3)
 	if err != nil {
 		t.Fatalf("failed to create consumer: %v", err)
 	}
@@ -442,6 +478,8 @@ func TestConsumerDeadLettersPermanentErrorsWithoutRetry(t *testing.T) {
 	if got := calls.Load(); got != 1 {
 		t.Errorf("handler called %d times, want 1", got)
 	}
+	// The callback gets the handler's own message, without the "permanent failure" marker.
+	expectDeadLetter(t, deadLetters, job, "bad data")
 }
 
 func TestConsumerRetriesThenSucceeds(t *testing.T) {
@@ -468,7 +506,8 @@ func TestConsumerRetriesThenSucceeds(t *testing.T) {
 		return nil
 	}
 
-	consumer, err := queue.NewConsumer(conn, handler, discardLogger(), 1, 3)
+	onDeadLetter, deadLetters := recordDeadLetters()
+	consumer, err := queue.NewConsumer(conn, handler, onDeadLetter, discardLogger(), 1, 3)
 	if err != nil {
 		t.Fatalf("failed to create consumer: %v", err)
 	}
@@ -502,5 +541,10 @@ func TestConsumerRetriesThenSucceeds(t *testing.T) {
 
 	if got := attempts.Load(); got != 2 {
 		t.Errorf("expected 2 attempts, got %d", got)
+	}
+	select {
+	case got := <-deadLetters:
+		t.Errorf("dead-letter callback called for a job that succeeded on retry: %+v", got.job)
+	default:
 	}
 }

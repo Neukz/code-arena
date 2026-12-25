@@ -17,29 +17,42 @@ import (
 // wrap it with Permanent to dead-letter it without retries.
 type Handler func(ctx context.Context, job models.SubmissionJob) error
 
+// DeadLetterFunc is called with a job and its last handler error just before
+// the job is sent to the DLQ, after a permanent error or the last retry.
+type DeadLetterFunc func(ctx context.Context, job models.SubmissionJob, err error)
+
 // ErrPermanent marks a handler error that a retry cannot fix.
 var ErrPermanent = errors.New("permanent failure")
 
 // Permanent wraps err so the consumer sends the message straight to the DLQ.
+// The wrapped error keeps err's message.
 func Permanent(err error) error {
-	return fmt.Errorf("%w: %w", ErrPermanent, err)
+	return permanentError{err}
 }
+
+type permanentError struct{ err error }
+
+func (e permanentError) Error() string        { return e.err.Error() }
+func (e permanentError) Unwrap() error        { return e.err }
+func (e permanentError) Is(target error) bool { return target == ErrPermanent }
 
 // Consumer consumes SubmissionJob messages from the jobs queue with manual ack
 // and a configurable prefetch count. Failed messages are retried up to
 // MaxRetries using the x-retry-count header, then routed to jobs.dlq.
 type Consumer struct {
-	channel    *amqp.Channel
-	handler    Handler
-	log        *slog.Logger
-	prefetch   int
-	maxRetries int
-	queue      string
+	channel      *amqp.Channel
+	handler      Handler
+	onDeadLetter DeadLetterFunc
+	log          *slog.Logger
+	prefetch     int
+	maxRetries   int
+	queue        string
 }
 
 // NewConsumer creates a consumer from an existing AMQP connection. It configures
 // QoS/prefetch, declares the required topology, and prepares a manual-ack consumer.
-func NewConsumer(conn *amqp.Connection, handler Handler, log *slog.Logger, prefetch, maxRetries int) (*Consumer, error) {
+// onDeadLetter may be nil.
+func NewConsumer(conn *amqp.Connection, handler Handler, onDeadLetter DeadLetterFunc, log *slog.Logger, prefetch, maxRetries int) (*Consumer, error) {
 	ch, err := conn.Channel()
 	if err != nil {
 		return nil, fmt.Errorf("open channel: %w", err)
@@ -56,12 +69,13 @@ func NewConsumer(conn *amqp.Connection, handler Handler, log *slog.Logger, prefe
 	}
 
 	return &Consumer{
-		channel:    ch,
-		handler:    handler,
-		log:        log,
-		prefetch:   prefetch,
-		maxRetries: maxRetries,
-		queue:      QueueName,
+		channel:      ch,
+		handler:      handler,
+		onDeadLetter: onDeadLetter,
+		log:          log,
+		prefetch:     prefetch,
+		maxRetries:   maxRetries,
+		queue:        QueueName,
 	}, nil
 }
 
@@ -103,7 +117,7 @@ func (c *Consumer) handle(msg amqp.Delivery) {
 	}
 
 	if err := c.handler(context.Background(), job); err != nil {
-		c.handleError(msg, job.SubmissionID, err)
+		c.handleError(msg, job, err)
 		return
 	}
 
@@ -112,23 +126,23 @@ func (c *Consumer) handle(msg amqp.Delivery) {
 	}
 }
 
-func (c *Consumer) handleError(msg amqp.Delivery, submissionID string, handlerErr error) {
+func (c *Consumer) handleError(msg amqp.Delivery, job models.SubmissionJob, handlerErr error) {
 	retries := retryCount(msg.Headers)
 	c.log.Error("job handler failed",
-		slog.String("submission_id", submissionID),
+		slog.String("submission_id", job.SubmissionID),
 		slog.String("error", handlerErr.Error()),
 		slog.Int("retry_count", retries),
 	)
 
 	if errors.Is(handlerErr, ErrPermanent) {
-		c.log.Error("permanent failure, sending message to dlq without retry", slog.String("submission_id", submissionID))
-		_ = msg.Nack(false, false)
+		c.log.Error("permanent failure, sending message to dlq without retry", slog.String("submission_id", job.SubmissionID))
+		c.deadLetter(msg, job, handlerErr)
 		return
 	}
 
 	if retries >= c.maxRetries {
-		c.log.Error("max retries exceeded, sending message to dlq", slog.String("submission_id", submissionID))
-		_ = msg.Nack(false, false)
+		c.log.Error("max retries exceeded, sending message to dlq", slog.String("submission_id", job.SubmissionID))
+		c.deadLetter(msg, job, handlerErr)
 		return
 	}
 
@@ -157,6 +171,14 @@ func (c *Consumer) handleError(msg amqp.Delivery, submissionID string, handlerEr
 	if err := msg.Ack(false); err != nil {
 		c.log.Error("failed to ack retry message", slog.String("error", err.Error()))
 	}
+}
+
+// deadLetter runs the callback, then rejects the message so the queue routes it to the DLQ.
+func (c *Consumer) deadLetter(msg amqp.Delivery, job models.SubmissionJob, err error) {
+	if c.onDeadLetter != nil {
+		c.onDeadLetter(context.Background(), job, err)
+	}
+	_ = msg.Nack(false, false)
 }
 
 const retryHeader = "x-retry-count"
