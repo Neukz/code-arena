@@ -107,12 +107,59 @@ func main() {
 			if results[0].ExitCode != 0 {
 				t.Fatalf("expected exit code 0, got %d, stderr: %s", results[0].ExitCode, results[0].Stderr)
 			}
+			if results[0].MemoryUsedMB <= 0 {
+				t.Fatalf("expected measured memory, got %d MB", results[0].MemoryUsedMB)
+			}
 			got := strings.TrimSpace(results[0].Stdout)
 			want := strings.TrimSpace(tt.want)
 			if got != want {
 				t.Fatalf("stdout mismatch: got %q, want %q", got, want)
 			}
 		})
+	}
+}
+
+func TestRunner_MeasuresPeakMemory(t *testing.T) {
+	ctx := context.Background()
+	runner := newTestRunner(t)
+
+	req := defaultPythonRequest("b = bytearray(40 * 1024 * 1024)\nprint(len(b))")
+	req.Resources.MemoryMB = 128
+	results, err := runner.Run(ctx, req)
+	res := requireSingleResult(t, results, err)
+	if res.ExitCode != 0 {
+		t.Fatalf("expected exit code 0, got %d, stderr: %s", res.ExitCode, res.Stderr)
+	}
+	if res.MemoryUsedMB < 40 || res.MemoryUsedMB > 128 {
+		t.Fatalf("expected peak memory between 40 and 128 MB, got %d MB", res.MemoryUsedMB)
+	}
+}
+
+func TestRunner_MeasuresMemoryOnTimeout(t *testing.T) {
+	ctx := context.Background()
+	runner := newTestRunner(t)
+
+	req := defaultPythonRequest("b = bytearray(30 * 1024 * 1024)\nwhile True:\n    pass\n")
+	req.Resources.MemoryMB = 128
+	req.Timeout = 2 * time.Second
+	results, err := runner.Run(ctx, req)
+	res := requireSingleResult(t, results, err)
+	if !res.TimeLimitExceeded {
+		t.Fatalf("expected TimeLimitExceeded, got exit code %d, stderr: %s", res.ExitCode, res.Stderr)
+	}
+	if res.MemoryUsedMB < 30 || res.MemoryUsedMB > 128 {
+		t.Fatalf("expected peak memory between 30 and 128 MB, got %d MB", res.MemoryUsedMB)
+	}
+}
+
+func TestRunner_PreservesExitCode(t *testing.T) {
+	ctx := context.Background()
+	runner := newTestRunner(t)
+
+	results, err := runner.Run(ctx, defaultPythonRequest("import sys\nsys.exit(3)"))
+	res := requireSingleResult(t, results, err)
+	if res.ExitCode != 3 {
+		t.Fatalf("expected exit code 3, got %d, stderr: %s", res.ExitCode, res.Stderr)
 	}
 }
 
@@ -283,7 +330,7 @@ while True:
 `)
 	results, err := runner.Run(ctx, req)
 	res := requireSingleResult(t, results, err)
-	if res.ExitCode == 0 {
-		t.Fatalf("memory-hog exited cleanly; expected OOM kill, got stderr: %s", res.Stderr)
+	if res.ExitCode != 137 {
+		t.Fatalf("expected OOM kill exit code 137, got %d, stderr: %s", res.ExitCode, res.Stderr)
 	}
 }

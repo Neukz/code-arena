@@ -113,7 +113,7 @@ func TestProcess_AcceptedAll(t *testing.T) {
 	}
 	runner := &stubRunner{
 		results: []sandbox.TestResult{
-			{Stdout: "olleh", ExitCode: 0, Duration: 100 * time.Millisecond},
+			{Stdout: "olleh", ExitCode: 0, Duration: 100 * time.Millisecond, MemoryUsedMB: 12},
 			{Stdout: "dlrow", ExitCode: 0, Duration: 150 * time.Millisecond},
 		},
 	}
@@ -143,6 +143,12 @@ func TestProcess_AcceptedAll(t *testing.T) {
 	}
 	if repo.results[1].Verdict != db.VerdictAccepted {
 		t.Errorf("result[1] verdict = %v, want accepted", repo.results[1].Verdict)
+	}
+	if got := repo.results[0].MemoryUsedMb; !got.Valid || got.Int32 != 12 {
+		t.Errorf("result[0] memory = %+v, want 12 MB", got)
+	}
+	if got := repo.results[1].MemoryUsedMb; got.Valid {
+		t.Errorf("result[1] memory = %+v, want NULL when not measured", got)
 	}
 	if repo.completed == nil {
 		t.Fatal("expected submission to be marked completed")
@@ -276,7 +282,7 @@ func TestProcess_TimeLimitExceededRecordsSkippedCases(t *testing.T) {
 	runner := &stubRunner{
 		results: []sandbox.TestResult{
 			{Stdout: "ok\n"},
-			{TimeLimitExceeded: true, Duration: 10 * time.Second},
+			{TimeLimitExceeded: true, Duration: 10 * time.Second, MemoryUsedMB: 30},
 		},
 	}
 
@@ -300,6 +306,13 @@ func TestProcess_TimeLimitExceededRecordsSkippedCases(t *testing.T) {
 		if repo.results[i].Verdict != w {
 			t.Errorf("result %d verdict = %v, want %v", i, repo.results[i].Verdict, w)
 		}
+	}
+	if got := repo.results[1].MemoryUsedMb; !got.Valid || got.Int32 != 30 {
+		t.Errorf("timed-out case memory = %+v, want 30 MB", got)
+	}
+	// Case 3 never ran, so it has no time or memory.
+	if got := repo.results[2]; got.ExecutionTimeMs.Valid || got.MemoryUsedMb.Valid {
+		t.Errorf("skipped case time = %+v, memory = %+v, want both NULL", got.ExecutionTimeMs, got.MemoryUsedMb)
 	}
 	if repo.completed == nil || repo.completed.OverallVerdict.Verdict != db.VerdictTimeLimitExceeded {
 		t.Fatalf("expected completed with time_limit_exceeded, got %+v", repo.completed)

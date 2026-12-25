@@ -39,6 +39,7 @@ type TestResult struct {
 	ExitCode          int
 	Duration          time.Duration
 	TimeLimitExceeded bool
+	MemoryUsedMB      int // Peak resident memory of the run, rounded up; 0 when not measured.
 }
 
 // RunRequest describes a single submission run.
@@ -82,11 +83,15 @@ func (r *Runner) Run(ctx context.Context, req RunRequest) ([]TestResult, error) 
 		}
 	}
 
+	runCmd := withRusage(req.RunCmd)
 	results := make([]TestResult, 0, len(req.TestCases))
 	for _, tc := range req.TestCases {
-		res, err := r.mgr.exec(ctx, cid, req.RunCmd, tc.Input, req.Timeout)
+		res, err := r.mgr.exec(ctx, cid, runCmd, tc.Input, req.Timeout)
 		if err != nil {
 			return results, fmt.Errorf("exec test case: %w", err)
+		}
+		if err := r.applyRusage(ctx, cid, &res); err != nil {
+			return results, err
 		}
 		results = append(results, res)
 		if res.TimeLimitExceeded {
