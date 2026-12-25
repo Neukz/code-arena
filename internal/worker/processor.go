@@ -120,7 +120,8 @@ func (p *Processor) Process(ctx context.Context, job models.SubmissionJob) error
 			Verdict:         r.verdict,
 			Stdout:          pgtype.Text{String: r.stdout, Valid: true},
 			Stderr:          pgtype.Text{String: r.stderr, Valid: true},
-			ExecutionTimeMs: pgtype.Int4{Int32: durationToMillis(r.duration), Valid: true},
+			ExecutionTimeMs: executionTimeMs(r),
+			MemoryUsedMb:    memoryMB(r.memoryMB),
 		}); upsertErr != nil {
 			return fmt.Errorf("upsert result: %w", upsertErr)
 		}
@@ -268,6 +269,8 @@ type testCaseResult struct {
 	stdout     string
 	stderr     string
 	duration   time.Duration
+	memoryMB   int
+	skipped    bool // Never ran because an earlier case timed out.
 }
 
 func evaluateResults(testCases []db.TestCase, results []sandbox.TestResult) ([]testCaseResult, db.Verdict, error) {
@@ -282,7 +285,7 @@ func evaluateResults(testCases []db.TestCase, results []sandbox.TestResult) ([]t
 	for i, tc := range testCases {
 		if i >= len(results) {
 			// Never ran after an earlier timeout; recorded as TLE, like compile errors short-circuit all cases.
-			tcResults[i] = testCaseResult{testCaseID: tc.ID, verdict: db.VerdictTimeLimitExceeded}
+			tcResults[i] = testCaseResult{testCaseID: tc.ID, verdict: db.VerdictTimeLimitExceeded, skipped: true}
 			overall = combineVerdicts(overall, db.VerdictTimeLimitExceeded)
 			continue
 		}
@@ -293,6 +296,7 @@ func evaluateResults(testCases []db.TestCase, results []sandbox.TestResult) ([]t
 			stdout:     results[i].Stdout,
 			stderr:     results[i].Stderr,
 			duration:   results[i].Duration,
+			memoryMB:   results[i].MemoryUsedMB,
 		}
 		overall = combineVerdicts(overall, verdict)
 	}
@@ -320,6 +324,22 @@ func combineVerdicts(current, next db.Verdict) db.Verdict {
 		return next
 	}
 	return current
+}
+
+// executionTimeMs stores NULL for a case that never ran.
+func executionTimeMs(r testCaseResult) pgtype.Int4 {
+	if r.skipped {
+		return pgtype.Int4{}
+	}
+	return pgtype.Int4{Int32: durationToMillis(r.duration), Valid: true}
+}
+
+// memoryMB stores 0 (not measured) as NULL.
+func memoryMB(mb int) pgtype.Int4 {
+	if mb <= 0 {
+		return pgtype.Int4{}
+	}
+	return pgtype.Int4{Int32: int32(min(mb, math.MaxInt32)), Valid: true}
 }
 
 // durationToMillis converts a duration to milliseconds, clamped to the

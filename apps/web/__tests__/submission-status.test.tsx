@@ -123,6 +123,36 @@ test("does not render input or output for a hidden test case", () => {
   expect(screen.queryByText("Your output:")).not.toBeInTheDocument();
 });
 
+test("shows execution time and memory only when measured", () => {
+  const completed = submission({
+    status: "completed",
+    overall_verdict: "time_limit_exceeded",
+    results: [
+      {
+        test_case_id: "tc-1",
+        name: "Hidden 1",
+        verdict: "accepted",
+        execution_time_ms: 42,
+        memory_used_mb: 12,
+      },
+      {
+        test_case_id: "tc-2",
+        name: "Hidden 2",
+        verdict: "time_limit_exceeded",
+        execution_time_ms: 2000,
+      },
+    ],
+  });
+  vi.mocked(getSubmission).mockResolvedValue(completed);
+
+  renderStatus(completed);
+
+  expect(screen.getByText("42 ms")).toBeInTheDocument();
+  expect(screen.getByText("12 MB")).toBeInTheDocument();
+  expect(screen.getByText("2000 ms")).toBeInTheDocument();
+  expect(screen.getAllByText(/MB$/)).toHaveLength(1);
+});
+
 test("keeps the last status when a refresh fails", async () => {
   vi.mocked(getSubmission).mockRejectedValue(new Error("network down"));
 
