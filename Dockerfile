@@ -19,9 +19,11 @@ RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache
     CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/worker ./cmd/worker
 
 FROM golang:1.27-alpine AS build-goose
-# Same goose version as CI.
+# goose version is pinned in tools/go.mod.
+WORKDIR /src/tools
+COPY tools/go.mod tools/go.sum ./
 RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
-    CGO_ENABLED=0 go install github.com/pressly/goose/v3/cmd/goose@v3.28.0
+    CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /go/bin/goose github.com/pressly/goose/v3/cmd/goose
 
 FROM alpine:3 AS api
 RUN addgroup -S app && adduser -S -G app app
@@ -30,8 +32,7 @@ USER app
 EXPOSE 8080
 ENTRYPOINT ["api"]
 
-# Runs as root: it drives the host Docker daemon through the mounted socket,
-# which is root-equivalent anyway (see README known limitations).
+# Runs as root: it drives the host Docker daemon through the mounted socket, which is root-equivalent anyway.
 FROM alpine:3 AS worker
 COPY --from=build-worker /out/worker /usr/local/bin/worker
 ENTRYPOINT ["worker"]

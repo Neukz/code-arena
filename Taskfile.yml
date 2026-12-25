@@ -40,6 +40,12 @@ tasks:
     desc: Typecheck the frontend code
     deps: [web:typecheck]
 
+  check:generated:
+    desc: Fail if any generated code (sqlc, OpenAPI spec, frontend API types) is out of date
+    cmds:
+      - task: go:check:generated
+      - task: web:check:generated
+
   compose:config:
     desc: Validate docker-compose.yml
     cmds:
@@ -49,6 +55,7 @@ tasks:
     desc: Run the local CI gate (mirrors .github/workflows/ci.yml)
     cmds:
       - task go:build
+      - task check:generated
       - task go:lint
       - task go:images
       - task go:test
@@ -61,14 +68,14 @@ tasks:
   migrate-up:
     desc: Run database migrations
     cmds:
-      - goose -dir "$GOOSE_MIGRATION_DIR" postgres "$DATABASE_URL" up
+      - go tool -modfile=tools/go.mod goose -dir "$GOOSE_MIGRATION_DIR" postgres "$DATABASE_URL" up
 
   migrate-down:
     desc: Roll back database migrations
     cmds:
-      - goose -dir "$GOOSE_MIGRATION_DIR" postgres "$DATABASE_URL" down
+      - go tool -modfile=tools/go.mod goose -dir "$GOOSE_MIGRATION_DIR" postgres "$DATABASE_URL" down
 
   sqlc-generate:
     desc: Generate Go code from sqlc queries
     cmds:
-      - sqlc generate
+      - go tool -modfile=tools/go.mod sqlc generate

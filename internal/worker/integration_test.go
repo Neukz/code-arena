@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"testing"
@@ -16,6 +15,8 @@ import (
 	"github.com/Neukz/code-arena/internal/sandbox"
 	"github.com/Neukz/code-arena/internal/worker"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/jackc/pgx/v5/stdlib"
+	"github.com/pressly/goose/v3"
 	amqp "github.com/rabbitmq/amqp091-go"
 	"github.com/testcontainers/testcontainers-go"
 	"github.com/testcontainers/testcontainers-go/modules/postgres"
@@ -79,23 +80,22 @@ func migrationDir() string {
 	return filepath.Join(projectRoot, dir)
 }
 
-func runMigrationsForWorker(t *testing.T, connStr string) {
+func runMigrationsForWorker(t *testing.T, pool *pgxpool.Pool) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 
-	var out []byte
-	var err error
-	for range 10 {
-		// #nosec G204 - test-only invocation against an ephemeral testcontainer DB.
-		cmd := exec.CommandContext(ctx, "goose", "-dir", migrationDir(), "postgres", connStr, "up")
-		out, err = cmd.CombinedOutput()
-		if err == nil {
-			return
-		}
-		time.Sleep(500 * time.Millisecond)
+	// Closing this *sql.DB leaves the pool open.
+	sqlDB := stdlib.OpenDBFromPool(pool)
+	defer func() { _ = sqlDB.Close() }()
+
+	provider, err := goose.NewProvider(goose.DialectPostgres, sqlDB, os.DirFS(migrationDir()))
+	if err != nil {
+		t.Fatalf("failed to create migration provider: %v", err)
 	}
-	t.Fatalf("failed to run migrations after retries: %v\n%s", err, out)
+	if _, err := provider.Up(ctx); err != nil {
+		t.Fatalf("failed to run migrations: %v", err)
+	}
 }
 
 func setupDBForWorker(t *testing.T) (*db.Queries, *pgxpool.Pool, func()) {
@@ -115,7 +115,7 @@ func setupDBForWorker(t *testing.T) (*db.Queries, *pgxpool.Pool, func()) {
 		t.Fatalf("postgres did not become ready: %v", err)
 	}
 
-	runMigrationsForWorker(t, connStr)
+	runMigrationsForWorker(t, pool)
 
 	cleanup := func() {
 		pool.Close()
