@@ -32,3 +32,14 @@ tasks:
     desc: Generate TypeScript API types from backend Swagger/OpenAPI spec
     cmds:
       - pnpm generate:api
+
+  check:generated:
+    desc: Fail if openapi.yaml or the generated API types are out of date
+    cmds:
+      - |
+        tmp=$(mktemp -d)
+        trap 'rm -rf "$tmp"' EXIT
+        pnpm exec swagger2openapi ../../openapi/swagger.yaml -o "$tmp/openapi.yaml"
+        pnpm exec openapi-typescript "$tmp/openapi.yaml" -o "$tmp/api.ts" --silent
+        diff -u ../../openapi/openapi.yaml "$tmp/openapi.yaml"
+        diff -u types/api.ts "$tmp/api.ts"

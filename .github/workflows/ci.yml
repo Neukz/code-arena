@@ -29,8 +29,17 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
+          cache-dependency-path: |
+            go.sum
+            tools/go.sum
       - name: Build
         run: go build ./...
+      - name: Check sqlc code is up to date
+        run: go tool -modfile=tools/go.mod sqlc diff
+      - name: Check OpenAPI spec is up to date
+        run: |
+          go tool -modfile=tools/go.mod swag init -g cmd/api/main.go -o openapi --ot yaml
+          git diff --exit-code -- openapi/swagger.yaml
       - name: Lint
         uses: golangci/golangci-lint-action@v9
         with:
@@ -40,15 +49,6 @@ jobs:
           docker build -t codearena/executor-python:latest ./executor-images/python
           docker build -t codearena/executor-javascript:latest ./executor-images/javascript
           docker build -t codearena/executor-go:latest ./executor-images/go
-      - name: Cache goose
-        id: cache-goose
-        uses: actions/cache@v6
-        with:
-          path: ~/go/bin/goose
-          key: ${{ runner.os }}-goose-v3.28.0
-      - name: Install goose
-        if: steps.cache-goose.outputs.cache-hit != 'true'
-        run: go install github.com/pressly/goose/v3/cmd/goose@v3.28.0
       - name: Test
         run: go test ./...
 
@@ -69,6 +69,10 @@ jobs:
           working-directory: apps/web
           cache: true
           require-lockfile: true
+      - name: Check API types are up to date
+        run: |
+          pnpm generate:api
+          git diff --exit-code -- ../../openapi/openapi.yaml types/api.ts
       - name: Lint
         run: pnpm lint
       - name: Typecheck

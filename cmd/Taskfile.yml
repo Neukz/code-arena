@@ -38,4 +38,14 @@ tasks:
   generate:api:
     desc: Generate OpenAPI spec from Go annotations
     cmds:
-      - go tool swag init -g cmd/api/main.go -o openapi --ot yaml
+      - go tool -modfile=tools/go.mod swag init -g cmd/api/main.go -o openapi --ot yaml
+
+  check:generated:
+    desc: Fail if sqlc code or the OpenAPI spec is out of date
+    cmds:
+      - go tool -modfile=tools/go.mod sqlc diff
+      - |
+        tmp=$(mktemp -d)
+        trap 'rm -rf "$tmp"' EXIT
+        go tool -modfile=tools/go.mod swag init -q -g cmd/api/main.go -o "$tmp" --ot yaml
+        diff -u openapi/swagger.yaml "$tmp/swagger.yaml"
