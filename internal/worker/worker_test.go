@@ -1,11 +1,13 @@
 package worker_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"io"
 	"log/slog"
+	"strings"
 	"testing"
 	"time"
 
@@ -35,6 +37,7 @@ type stubRepository struct {
 	results            []db.UpsertSubmissionResultParams
 	completed          *db.MarkSubmissionCompletedParams
 	failed             *db.MarkSubmissionFailedParams
+	markFailedErr      error
 	getSubmissionCalls int
 }
 
@@ -83,6 +86,9 @@ func (s *stubRepository) MarkSubmissionCompleted(ctx context.Context, arg db.Mar
 }
 
 func (s *stubRepository) MarkSubmissionFailed(ctx context.Context, arg db.MarkSubmissionFailedParams) error {
+	if s.markFailedErr != nil {
+		return s.markFailedErr
+	}
 	s.failed = &arg
 	return nil
 }
@@ -349,11 +355,12 @@ func TestProcess_ResultCountMismatchIsPermanent(t *testing.T) {
 	if !errors.Is(err, queue.ErrPermanent) {
 		t.Fatalf("expected permanent error so the job skips retries, got %v", err)
 	}
-	if repo.failed == nil {
-		t.Fatal("expected submission to be marked failed")
+	if got, want := err.Error(), "result count mismatch: got 1, want 2"; got != want {
+		t.Errorf("error = %q, want %q", got, want)
 	}
-	if got, want := repo.failed.ErrorMessage.String, "result count mismatch: got 1, want 2"; got != want {
-		t.Errorf("stored error = %q, want %q", got, want)
+	// The consumer marks the submission failed when it dead-letters the job.
+	if repo.failed != nil {
+		t.Errorf("submission marked failed before the job was dead-lettered: %+v", repo.failed)
 	}
 	if repo.completed != nil {
 		t.Errorf("submission unexpectedly completed: %+v", repo.completed)
@@ -449,9 +456,100 @@ func TestProcess_SandboxError(t *testing.T) {
 	if errors.Is(err, queue.ErrPermanent) {
 		t.Error("sandbox errors may be transient and must stay retryable")
 	}
+	if repo.failed != nil {
+		t.Errorf("a retryable failure must leave the submission running, got marked failed: %+v", repo.failed)
+	}
+}
+
+func TestProcess_TransientFailureThenRetrySucceeds(t *testing.T) {
+	repo := &stubRepository{
+		submission: db.Submission{Status: db.SubmissionStatusPending},
+		language: db.Language{
+			ID:             "python",
+			DockerImage:    "codearena/executor-python:latest",
+			RunCmd:         "python3 /sandbox/main.py",
+			MemoryLimitMb:  256,
+			TimeoutSeconds: 10,
+		},
+		testCases: []db.TestCase{{ID: testUUID(1), ExpectedOutput: "ok"}},
+	}
+	calls := 0
+	runner := &funcRunner{runFunc: func(req sandbox.RunRequest) ([]sandbox.TestResult, error) {
+		calls++
+		if calls == 1 {
+			return nil, errors.New("docker unavailable")
+		}
+		return []sandbox.TestResult{{Stdout: "ok"}}, nil
+	}}
+	job := models.SubmissionJob{
+		SubmissionID: "a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a73",
+		ProblemID:    "a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a74",
+		LanguageID:   "python",
+	}
+
+	p := worker.NewProcessor(repo, runner, discardLogger())
+	if err := p.Process(context.Background(), job); err == nil {
+		t.Fatal("expected the first attempt to fail")
+	}
+	// The retry sees the row as running, not failed.
+	repo.submission.Status = db.SubmissionStatusRunning
+	if err := p.Process(context.Background(), job); err != nil {
+		t.Fatalf("retry failed: %v", err)
+	}
+
+	if repo.failed != nil {
+		t.Errorf("submission marked failed during retries: %+v", repo.failed)
+	}
+	if repo.completed == nil || repo.completed.OverallVerdict.Verdict != db.VerdictAccepted {
+		t.Errorf("completed = %+v, want accepted", repo.completed)
+	}
+}
+
+func TestRecordDeadLetter_MarksSubmissionFailed(t *testing.T) {
+	repo := &stubRepository{}
+	p := worker.NewProcessor(repo, &stubRunner{}, discardLogger())
+
+	p.RecordDeadLetter(context.Background(), models.SubmissionJob{SubmissionID: "a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a75"}, errors.New("mark completed: connection refused"))
+
 	if repo.failed == nil {
 		t.Fatal("expected submission to be marked failed")
 	}
+	want, _ := uuidFromString("a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a75")
+	if repo.failed.ID != want {
+		t.Errorf("marked id = %v, want %v", repo.failed.ID, want)
+	}
+	if got := repo.failed.ErrorMessage.String; got != "mark completed: connection refused" {
+		t.Errorf("stored error = %q, want the dead-letter error", got)
+	}
+}
+
+func TestRecordDeadLetter_BadSubmissionIDIsSkipped(t *testing.T) {
+	repo := &stubRepository{}
+	p := worker.NewProcessor(repo, &stubRunner{}, discardLogger())
+
+	p.RecordDeadLetter(context.Background(), models.SubmissionJob{SubmissionID: "not-a-uuid"}, errors.New("invalid submission_id"))
+
+	if repo.failed != nil {
+		t.Errorf("expected MarkSubmissionFailed not to be called, got %+v", repo.failed)
+	}
+}
+
+func TestRecordDeadLetter_MarkErrorIsLogged(t *testing.T) {
+	repo := &stubRepository{markFailedErr: errors.New("database down")}
+	var logs bytes.Buffer
+	p := worker.NewProcessor(repo, &stubRunner{}, slog.New(slog.NewTextHandler(&logs, nil)))
+
+	p.RecordDeadLetter(context.Background(), models.SubmissionJob{SubmissionID: "a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a76"}, errors.New("sandbox run: boom"))
+
+	if !strings.Contains(logs.String(), "database down") || !strings.Contains(logs.String(), "a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a76") {
+		t.Errorf("expected the mark error and submission id in the log, got %q", logs.String())
+	}
+}
+
+func uuidFromString(s string) (pgtype.UUID, error) {
+	var u pgtype.UUID
+	err := u.Scan(s)
+	return u, err
 }
 
 func TestProcess_RespectsGoCompileCommand(t *testing.T) {
@@ -506,50 +604,27 @@ func (f *funcRunner) Run(ctx context.Context, req sandbox.RunRequest) ([]sandbox
 }
 
 func TestRecover_PanicsAreConvertedToErrors(t *testing.T) {
-	repo := &stubRepository{}
 	panicking := func(ctx context.Context, job models.SubmissionJob) error {
 		panic("boom")
 	}
 
-	handler := worker.Recover(panicking, repo, discardLogger())
+	handler := worker.Recover(panicking, discardLogger())
 	err := handler(context.Background(), models.SubmissionJob{SubmissionID: "a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a91"})
 	if !errors.Is(err, queue.ErrPermanent) {
 		t.Fatalf("expected permanent error after panic recovery, got %v", err)
 	}
-	if repo.failed == nil {
-		t.Fatal("expected submission to be marked failed after panic")
-	}
-	if got := repo.failed.ErrorMessage.String; got != "panic: boom" {
-		t.Errorf("stored error = %q, want panic: boom", got)
+	// The dead-letter callback stores this message on the submission.
+	if got := err.Error(); got != "panic: boom" {
+		t.Errorf("error = %q, want panic: boom", got)
 	}
 }
 
 func TestRecover_NoPanicPassesThrough(t *testing.T) {
-	repo := &stubRepository{}
 	handler := worker.Recover(func(ctx context.Context, job models.SubmissionJob) error {
 		return nil
-	}, repo, discardLogger())
+	}, discardLogger())
 
 	if err := handler(context.Background(), models.SubmissionJob{}); err != nil {
 		t.Fatalf("unexpected error: %v", err)
-	}
-	if repo.failed != nil {
-		t.Error("expected MarkSubmissionFailed not to be called")
-	}
-}
-
-func TestRecover_BadSubmissionIDStillReturnsError(t *testing.T) {
-	repo := &stubRepository{}
-	panicking := func(ctx context.Context, job models.SubmissionJob) error {
-		panic("boom")
-	}
-
-	handler := worker.Recover(panicking, repo, discardLogger())
-	err := handler(context.Background(), models.SubmissionJob{SubmissionID: "not-a-uuid"})
-	if err == nil {
-		t.Fatal("expected error after panic recovery")
-	}
-	if repo.failed != nil {
-		t.Error("expected MarkSubmissionFailed not to be called for invalid submission id")
 	}
 }

@@ -68,9 +68,9 @@ func run() error {
 	queries := db.New(pool)
 	runner := sandbox.NewRunner(dockerClient)
 	processor := worker.NewProcessor(queries, runner, log)
-	handler := worker.Recover(processor.Process, queries, log)
+	handler := worker.Recover(processor.Process, log)
 
-	consumer, err := queue.NewConsumer(amqpConn, handler, log, consumerPrefetch, consumerMaxRetries)
+	consumer, err := queue.NewConsumer(amqpConn, handler, processor.RecordDeadLetter, log, consumerPrefetch, consumerMaxRetries)
 	if err != nil {
 		return err
 	}

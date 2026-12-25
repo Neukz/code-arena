@@ -42,7 +42,7 @@ sequenceDiagram
     end
 ```
 
-A submission's `status` moves `pending → running → completed`, or to `failed` when the job cannot be judged (an infrastructure error, or the queue publish failed). `overall_verdict` is set only on `completed`. Retries do not reset the status; see [Job queue](#job-queue).
+A submission's `status` moves `pending → running → completed`, or to `failed` when the job cannot be judged (an infrastructure error, or the queue publish failed). `overall_verdict` is set only on `completed`. A submission stays `running` while its job is retried; see [Job queue](#job-queue).
 
 ## Data model
 
@@ -82,10 +82,11 @@ A retry is a republish of a copy plus an ack of the original, not a requeue: the
 - **Publishing (API):** publisher confirms. If the publish or its confirm fails, the API marks the submission `failed` and returns `503`, so no row is left in `pending`.
 - **Consuming (worker):** manual ack, prefetch 1, one job at a time.
   - Success, including any verdict: ack.
-  - Transient error (database, Docker): the message is republished with `x-retry-count + 1`, up to 3 retries, then dead-lettered. Errors after the submission is loaded (language, problem, test cases, sandbox run) first mark it `failed`; errors in the status and result writes themselves do not.
+  - Transient error (database, Docker): the message is republished with `x-retry-count + 1`, up to 3 retries, then dead-lettered. The submission stays `running` during retries.
   - Permanent error (`queue.Permanent`, e.g. a language with no run command, a result-count mismatch, a recovered panic): dead-lettered at once, without retries.
+- **Dead-lettering:** just before a job goes to the DLQ, the consumer's dead-letter callback (`RecordDeadLetter` in [`internal/worker/processor.go`](../internal/worker/processor.go)) marks its submission `failed` with the job's last error ([ADR 0014](adr/0014-mark-failed-on-dead-letter.md)). If that write fails, the error is logged and the job is dead-lettered anyway. A malformed message has no submission to mark.
 - **Idempotency:** a redelivered job for an already `completed` submission is skipped; results are upserted per (submission, test case).
-- **Known gaps** ([roadmap](roadmap.md#consistent-status-across-retries)): a retry does not move a `failed` submission back to `running` (`MarkSubmissionRunning` only updates `pending` rows), so a retry that later succeeds turns it from `failed` into `completed` after the status page has already stopped polling. A job that ends in the DLQ after status-write errors can leave the row `pending` or `running`.
+- **Known gap:** if the database is unavailable when a job is dead-lettered, the submission stays `pending` or `running` while the job sits in the DLQ.
 
 ## Sandbox
 

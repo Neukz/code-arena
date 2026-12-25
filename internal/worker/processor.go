@@ -52,7 +52,8 @@ func NewProcessor(queries Repository, runner SandboxRunner, log *slog.Logger) *P
 }
 
 // Process consumes a submission job, executes the code against all test cases,
-// persists the results, and transitions the submission to completed or failed.
+// persists the results, and marks the submission completed. An error leaves the
+// submission running for the consumer to retry; RecordDeadLetter marks it failed.
 // It is idempotent: a redelivered job for an already-completed submission is a no-op.
 func (p *Processor) Process(ctx context.Context, job models.SubmissionJob) error {
 	submissionID, err := parseUUID(job.SubmissionID)
@@ -79,21 +80,21 @@ func (p *Processor) Process(ctx context.Context, job models.SubmissionJob) error
 
 	lang, err := p.queries.GetLanguageByID(ctx, job.LanguageID)
 	if err != nil {
-		return p.markFailed(ctx, submissionID, fmt.Errorf("get language %q: %w", job.LanguageID, err))
+		return fmt.Errorf("get language %q: %w", job.LanguageID, err)
 	}
 
 	if _, err := p.queries.GetProblemByID(ctx, problemID); err != nil {
-		return p.markFailed(ctx, submissionID, fmt.Errorf("get problem: %w", err))
+		return fmt.Errorf("get problem: %w", err)
 	}
 
 	testCases, err := p.queries.GetTestCasesByProblemID(ctx, problemID)
 	if err != nil {
-		return p.markFailed(ctx, submissionID, fmt.Errorf("get test cases: %w", err))
+		return fmt.Errorf("get test cases: %w", err)
 	}
 
 	req, err := p.toRunRequest(job.SourceCode, lang, testCases)
 	if err != nil {
-		return p.failPermanently(ctx, submissionID, fmt.Errorf("build run request: %w", err))
+		return queue.Permanent(fmt.Errorf("build run request: %w", err))
 	}
 
 	results, err := p.runner.Run(ctx, req)
@@ -105,12 +106,12 @@ func (p *Processor) Process(ctx context.Context, job models.SubmissionJob) error
 			p.logProcessed(job.SubmissionID, db.VerdictCompileError, len(testCases))
 			return nil
 		}
-		return p.markFailed(ctx, submissionID, fmt.Errorf("sandbox run: %w", err))
+		return fmt.Errorf("sandbox run: %w", err)
 	}
 
 	tcResults, overall, err := evaluateResults(testCases, results)
 	if err != nil {
-		return p.failPermanently(ctx, submissionID, err)
+		return queue.Permanent(err)
 	}
 
 	for _, r := range tcResults {
@@ -146,30 +147,23 @@ func (p *Processor) logProcessed(submissionID string, overall db.Verdict, testCa
 	)
 }
 
-// markFailed records the failure and returns err so the job is retried; use it for transient errors.
-func (p *Processor) markFailed(ctx context.Context, id pgtype.UUID, err error) error {
-	if markErr := p.recordFailure(ctx, id, err); markErr != nil {
-		return markErr
+// RecordDeadLetter marks the job's submission failed with err, the job's last error.
+// It is the consumer's DeadLetterFunc: the submission stays running while the job
+// is retried and is marked failed only when the job is dead-lettered. If the write
+// fails, the error is logged and the job is dead-lettered anyway.
+func (p *Processor) RecordDeadLetter(ctx context.Context, job models.SubmissionJob, err error) {
+	log := p.log.With(slog.String("submission_id", job.SubmissionID))
+	id, parseErr := parseUUID(job.SubmissionID)
+	if parseErr != nil {
+		log.Error("cannot mark dead-lettered submission failed: invalid submission_id")
+		return
 	}
-	return err
-}
-
-// failPermanently records a failure that a retry cannot fix and sends the job straight to the DLQ.
-func (p *Processor) failPermanently(ctx context.Context, id pgtype.UUID, err error) error {
-	if markErr := p.recordFailure(ctx, id, err); markErr != nil {
-		return markErr
-	}
-	return queue.Permanent(err)
-}
-
-func (p *Processor) recordFailure(ctx context.Context, id pgtype.UUID, err error) error {
 	if markErr := p.queries.MarkSubmissionFailed(ctx, db.MarkSubmissionFailedParams{
 		ID:           id,
 		ErrorMessage: pgtype.Text{String: err.Error(), Valid: true},
 	}); markErr != nil {
-		return fmt.Errorf("mark failed: %w", markErr)
+		log.Error("failed to mark dead-lettered submission failed", slog.String("error", markErr.Error()))
 	}
-	return nil
 }
 
 func (p *Processor) handleCompileError(ctx context.Context, submissionID pgtype.UUID, testCases []db.TestCase, err error) error {

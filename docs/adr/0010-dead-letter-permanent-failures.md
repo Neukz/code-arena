@@ -1,6 +1,7 @@
 # 0010. Dead-letter permanent failures without retrying
 
 - **Status:** Accepted
+- **Amended by:** [ADR 0014](0014-mark-failed-on-dead-letter.md)
 - **Date:** 2026-12-23
 - **Introduced in:** #21
 
