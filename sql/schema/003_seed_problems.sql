@@ -34,5 +34,7 @@ UNION ALL
 SELECT id, 'Hidden 1', 'world', 'dlrow', true, 10 FROM reverse_string;
 
 -- +goose Down
--- Test cases are removed by ON DELETE CASCADE.
+-- Submissions block the problem delete; their results and the test cases cascade.
+DELETE FROM submissions
+WHERE problem_id IN (SELECT id FROM problems WHERE slug IN ('two-sum', 'reverse-string'));
 DELETE FROM problems WHERE slug IN ('two-sum', 'reverse-string');
