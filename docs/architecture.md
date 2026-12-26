@@ -94,7 +94,7 @@ A retry is a republish of a copy plus an ack of the original, not a requeue: the
 
 1. Create and start the container from the language's image with the limits in [Security](security.md#controls).
 2. Stream the source over an exec's stdin into the `/sandbox` tmpfs (`cat > <path>`). Nothing from the host is mounted, so the worker itself can run in a container.
-3. If the language has a compile command, run it once. A non-zero exit ends the run as a compile error. A compile that times out is not handled yet ([roadmap](roadmap.md#handle-compile-timeouts)): the runner goes on to the test cases while the compiler is still running.
+3. If the language has a compile command, run it once. A non-zero exit ends the run as a compile error. So does a compile that hits the language timeout: the run ends with "compilation timed out after Ns", and removing the container kills the compiler.
 4. For each test case, exec the run command with the test input on stdin, wrapped in BusyBox `time -v`. A second exec reads its report for peak memory. `time` reports a signal as its bare number, so the runner restores `128 + N` (137 for an out-of-memory kill).
 5. Each exec has the language's timeout. When a test case times out, the runner kills the program, reads its memory report, and stops: later test cases are not run.
 
@@ -109,7 +109,7 @@ The worker ([`internal/worker/processor.go`](../internal/worker/processor.go)) d
 3. Any other non-zero exit → `runtime_error`
 4. Trimmed stdout equals trimmed expected output → `accepted`, else `wrong_answer`
 
-A compile error marks every test case `compile_error`. Test cases skipped after a timeout are stored as `time_limit_exceeded` with no time or memory. The overall verdict is the first non-accepted test case verdict, or `accepted`.
+A compile error, including a compile timeout, marks every test case `compile_error`. Test cases skipped after a timeout are stored as `time_limit_exceeded` with no time or memory. The overall verdict is the first non-accepted test case verdict, or `accepted`.
 
 ## Frontend
 

@@ -4,17 +4,47 @@ Open work, highest priority first. Each item says what done means. When a change
 
 ## Next
 
-### API end-to-end tests
+### End-to-end tests
 
-Run the main user flows against a running stack, through the public API, as Go tests behind a build tag (`//go:build e2e`) in a new top-level `e2e/` folder (**ask first**). A small subset tagged as smoke tests (`-run Smoke`) checks the critical path quickly after any deploy: a correct solution is `accepted` and a wrong one is `wrong_answer`.
+A standard end-to-end suite for the whole stack: every user journey in a real browser, and every public endpoint over HTTP, against a running deployment. Lower-level tests prove each part works; this suite proves the deployed parts work together (configuration, images, seed data, CORS, the Docker socket). Written with Playwright (a new dependency, **ask first**) in `apps/web/e2e/`, as three projects:
 
-- [ ] `go test -tags e2e ./e2e/...` against `docker compose up` covers every verdict (`accepted`, `wrong_answer`, `runtime_error`, `time_limit_exceeded`, `memory_limit_exceeded`, `compile_error`) for at least two languages, hidden test cases being hidden, and validation errors (`400`).
-- [ ] `go test -tags e2e -run Smoke ./e2e/...` finishes in under a minute and fails with a readable message.
-- [ ] The API base URL is configurable (default `http://localhost:8080`), so the same tests run against Compose or a cluster.
-- [ ] Plain `go test ./...` does not build or run them.
+- `api`: HTTP requests through Playwright's `request` fixture, no browser, typed with the generated [`apps/web/types/api.ts`](../apps/web/types/api.ts), so a contract change breaks the tests at compile time.
+- `chromium`: every browser journey.
+- `firefox` and `webkit`: the core submit journey, for cross-browser coverage.
 
-**Verify:** `docker compose up --build -d && go test -tags e2e ./e2e/...`
-**Files:** `e2e/`, `Taskfile.yml` (an `e2e` task)
+Tests tagged `@smoke` (in `api`) check the critical path after any deploy: one `accepted` and one `wrong_answer` submission per language.
+
+**API (`api`):**
+
+- [ ] Health: `/healthz` and `/readyz` return `200` on a healthy stack.
+- [ ] Catalog: the problem list, problem detail (sample cases only) and language list match the seed data; an unknown slug returns `404` with the error envelope.
+- [ ] Verdicts: every verdict (`accepted`, `wrong_answer`, `runtime_error`, `time_limit_exceeded`, `memory_limit_exceeded`, `compile_error`) is reached in every language that can produce it (`compile_error` in Go), through the real queue, worker and executor images, with time and memory reported where measured.
+- [ ] Lifecycle: a submission moves `pending` → `running` → `completed`, and polling sees only valid transitions.
+- [ ] Hidden test cases: their input, expected output and actual output are absent from every response.
+- [ ] Validation: a missing or unknown problem or language, empty or too-long source code, and a malformed or unknown submission id return `400` or `404` with the error envelope, and create nothing.
+- [ ] CORS: the web origin is allowed, another origin is not.
+- [ ] Sandbox in the deployed stack: a submission that opens a network connection or writes outside `/sandbox` and `/tmp` fails rather than succeeding, so the deployed worker's configuration keeps the controls.
+- [ ] Concurrency: a burst of submissions (e.g. 10) all reach `completed` with correct verdicts and no duplicate results.
+
+**Browser (`chromium`, core journey also in `firefox` and `webkit`):**
+
+- [ ] Core journey: open the problem list, open a problem, see its description and sample cases, choose a language, write a solution in the editor, submit, land on the status page, and watch it reach `accepted` with per-case results.
+- [ ] Every verdict renders with its label and per-case details; hidden cases show no output.
+- [ ] Editor: switching language changes the editor mode, and a draft survives a reload.
+- [ ] Errors: an unknown problem or submission shows the not-found page; a submission the API rejects shows the error message on the form.
+- [ ] Accessibility: each page has no serious or critical axe violations (`@axe-core/playwright`, a new dependency, **ask first**).
+
+**Suite:**
+
+- [ ] Tests are independent and run in parallel: each creates its own submissions and relies only on seed data, never on another test's state.
+- [ ] No fixed sleeps: waits use Playwright's auto-waiting assertions and `expect.poll` with timeouts derived from the language limits.
+- [ ] The API and web base URLs are configurable (defaults `http://localhost:8080` and `http://localhost:3000`), so the same suite runs against Compose or a cluster; `--project=api --grep @smoke` needs only the API and finishes in under a minute.
+- [ ] Failures keep a trace, screenshot and video; CI retries a failed test once and reports it as flaky if the retry passes.
+- [ ] `pnpm test` (Vitest) does not pick them up.
+- [ ] CI runs the suite in its own job against `docker compose up --build`, waiting on the health checks, and uploads the HTML report as an artifact (new CI job, **ask first**).
+
+**Verify:** `docker compose up --build -d && task web:e2e`
+**Files:** `apps/web/e2e/`, `apps/web/playwright.config.ts`, `apps/web/vitest.config.*`, `apps/web/package.json`, `apps/web/Taskfile.yml` (an `e2e` task), `.github/workflows/ci.yml`
 
 ### README as the project's front page
 
@@ -43,16 +73,6 @@ Alternative to weigh: quorum queues with a `delivery-limit` count redeliveries i
 
 **Verify:** `go test ./internal/queue/...`
 **Files:** `internal/queue/consumer.go`, `internal/queue/queue_test.go`
-
-### Handle compile timeouts
-
-The runner checks only the compile command's exit code. A compile that hits the timeout reports exit code 0, so the runner goes on to the test cases while the compiler is still running.
-
-- [ ] A compile that times out ends the run with a clear result (`compile_error` with a timeout message, or `time_limit_exceeded`), and the compiler is killed.
-- [ ] A sandbox test compiles a program that never finishes compiling, or uses a compile command that sleeps past the timeout.
-
-**Verify:** `go test ./internal/sandbox/... ./internal/worker/...`
-**Files:** `internal/sandbox/runner.go`, `internal/sandbox/sandbox_test.go`, `internal/worker/processor.go`
 
 ### Rate limiting on submissions
 
@@ -228,9 +248,9 @@ Kustomize manifests that run everything on a local `kind` cluster: Deployments a
 - [ ] No Docker socket is mounted anywhere in the cluster.
 - [ ] `task ci` still passes without a cluster.
 
-**Verify:** the Taskfile target, then `go test -tags e2e -run Smoke ./e2e/...` against the cluster.
+**Verify:** the Taskfile target, then `pnpm exec playwright test --project=api --grep @smoke` against the cluster.
 **Files:** `deploy/k8s/`, `Taskfile.yml`, `README.md`
-**Depends on:** [Kubernetes sandbox backend](#kubernetes-sandbox-backend), [API end-to-end tests](#api-end-to-end-tests)
+**Depends on:** [Kubernetes sandbox backend](#kubernetes-sandbox-backend), [End-to-end tests](#end-to-end-tests)
 
 ### Autoscale workers on queue depth with KEDA
 
@@ -255,17 +275,6 @@ Push status changes to the status page instead of polling (see [ADR 0007](adr/00
 
 **Verify:** manual check plus a test of the event stream handler.
 **Files:** `internal/api/`, `internal/worker/`, `apps/web/components/submission-status.tsx`
-
-### Browser end-to-end tests
-
-Cover what the API tests cannot: the pages themselves. Playwright (a new dependency, **ask first**) drives a real browser through choosing a problem, writing a solution, submitting, and watching the status page reach a verdict.
-
-- [ ] One Playwright test passes the full submit flow against `docker compose up`.
-- [ ] It runs in CI on its own job, so the faster checks are not held up.
-
-**Verify:** `pnpm exec playwright test` against the running stack.
-**Files:** `apps/web/e2e/`, `apps/web/playwright.config.ts`, `.github/workflows/ci.yml`
-**Depends on:** [API end-to-end tests](#api-end-to-end-tests)
 
 ### Mark test cases that never ran
 

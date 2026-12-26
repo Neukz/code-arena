@@ -2,6 +2,7 @@ package sandbox
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -160,6 +161,32 @@ func TestRunner_PreservesExitCode(t *testing.T) {
 	res := requireSingleResult(t, results, err)
 	if res.ExitCode != 3 {
 		t.Fatalf("expected exit code 3, got %d, stderr: %s", res.ExitCode, res.Stderr)
+	}
+}
+
+func TestRunner_CompileTimeoutIsCompileError(t *testing.T) {
+	ctx := context.Background()
+	runner := newTestRunner(t)
+
+	req := defaultPythonRequest("print('never runs')")
+	req.CompileCmd = []string{"sleep", "60"} // A compiler that never finishes.
+	req.Timeout = 2 * time.Second
+
+	start := time.Now()
+	results, err := runner.Run(ctx, req)
+	elapsed := time.Since(start)
+
+	if !errors.Is(err, ErrCompileFailed) {
+		t.Fatalf("expected ErrCompileFailed, got err=%v results=%+v", err, results)
+	}
+	if want := "compile failed: compilation timed out after 2s"; err.Error() != want {
+		t.Errorf("error = %q, want %q", err.Error(), want)
+	}
+	if len(results) != 0 {
+		t.Errorf("expected no test case results, got %d", len(results))
+	}
+	if elapsed > 10*time.Second {
+		t.Errorf("Run took %s; it must stop at the compile timeout", elapsed)
 	}
 }
 
