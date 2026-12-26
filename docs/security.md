@@ -29,7 +29,7 @@ Each submission runs in its own container, created for that submission and remov
 | Memory | Per-language limit, swap equal to it (no swap) | [`config.go`](../internal/sandbox/config.go), `languages.memory_limit_mb` |
 | CPU | Per-language cores (default 1.0) | [`config.go`](../internal/sandbox/config.go), `languages.cpu_cores` |
 | Processes | 64 PIDs | [`internal/worker/processor.go`](../internal/worker/processor.go) |
-| Wall-clock time | Per-language timeout per exec; a timed-out test case is killed. A timed-out compile is not handled yet ([roadmap](roadmap.md#handle-compile-timeouts)) | [`internal/sandbox/container.go`](../internal/sandbox/container.go), [`rusage.go`](../internal/sandbox/rusage.go) |
+| Wall-clock time | Per-language timeout per exec; a timed-out test case is killed, and a timed-out compile ends the run as a compile error and is killed with the container | [`internal/sandbox/container.go`](../internal/sandbox/container.go), [`rusage.go`](../internal/sandbox/rusage.go), [`runner.go`](../internal/sandbox/runner.go) |
 | Output | stdout and stderr capped at 64 KB each | [`internal/sandbox/container.go`](../internal/sandbox/container.go) |
 | Source size | 64 KB, rejected by the API with `400` | [`internal/api/handlers.go`](../internal/api/handlers.go) |
 | Hidden test cases | Input, expected output, stdout and stderr are never returned by the API | [`internal/api/handlers.go`](../internal/api/handlers.go) |

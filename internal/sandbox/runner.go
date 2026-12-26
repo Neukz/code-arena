@@ -78,6 +78,10 @@ func (r *Runner) Run(ctx context.Context, req RunRequest) ([]TestResult, error) 
 		if err != nil {
 			return nil, fmt.Errorf("compile: %w", err)
 		}
+		// Returning removes the container, which kills the still-running compiler.
+		if compileRes.TimeLimitExceeded {
+			return nil, fmt.Errorf("%w: compilation timed out after %s", ErrCompileFailed, req.Timeout)
+		}
 		if compileRes.ExitCode != 0 {
 			return nil, fmt.Errorf("%w: %s", ErrCompileFailed, compileRes.Stderr)
 		}
