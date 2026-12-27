@@ -1,6 +1,7 @@
 # 0004. RabbitMQ as the job queue
 
 - **Status:** Accepted
+- **Amended by:** [ADR 0015](0015-dedicated-dead-letter-exchange.md)
 - **Date:** 2026-10-08
 - **Introduced in:** #5
 
