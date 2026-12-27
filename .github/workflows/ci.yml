@@ -82,6 +82,40 @@ jobs:
       - name: Build
         run: pnpm build
 
+  e2e:
+    name: E2E - Playwright
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Install pnpm and Node.js
+        uses: pnpm/setup@v3
+        with:
+          working-directory: apps/web
+          cache: true
+          require-lockfile: true
+      - name: Start the stack and wait until it is healthy
+        run: docker compose up --build -d --wait --wait-timeout 180
+      - name: Install Playwright browsers
+        working-directory: apps/web
+        run: pnpm exec playwright install --with-deps chromium firefox webkit
+      - name: Run end-to-end tests
+        working-directory: apps/web
+        run: pnpm exec playwright test
+      - name: Show service logs
+        if: failure() || cancelled()
+        run: docker compose logs --timestamps
+      - name: Upload Playwright report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: playwright-report
+          path: apps/web/playwright-report/
+          retention-days: 14
+
   docker-compose:
     name: Docker Compose - validate config
     runs-on: ubuntu-latest
