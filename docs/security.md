@@ -33,6 +33,7 @@ Each submission runs in its own container, created for that submission and remov
 | Output | stdout and stderr capped at 64 KB each | [`internal/sandbox/container.go`](../internal/sandbox/container.go) |
 | Source size | 64 KB, rejected by the API with `400` | [`internal/api/handlers.go`](../internal/api/handlers.go) |
 | Hidden test cases | Input, expected output, stdout and stderr are never returned by the API | [`internal/api/handlers.go`](../internal/api/handlers.go) |
+| Image provenance | Every image the stack builds, including the executors and the worker that holds the Docker socket, has `pull_policy: build`, so Compose never pulls a same-named image (such as `codearena/worker` on Docker Hub, a namespace this project does not own) | [`docker-compose.yml`](../docker-compose.yml) |
 
 The security tests `Test_Sandbox_*Security` in [`internal/sandbox/sandbox_test.go`](../internal/sandbox/sandbox_test.go) cover timeouts, fork bombs, network access, filesystem writes and memory exhaustion against a real Docker daemon, and run in CI on every PR.
 

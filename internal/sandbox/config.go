@@ -12,8 +12,7 @@ type Resources struct {
 }
 
 // hostConfig builds a locked-down Docker HostConfig for sandbox execution.
-// The caller is expected to add any bind-mounts (e.g. the source code file)
-// to the Mounts field before creating the container.
+// No host paths are mounted; the source is written over exec stdin (see Runner.writeSource).
 func hostConfig(res Resources) *container.HostConfig {
 	pidsLimit := int64(res.PidsLimit)
 	return &container.HostConfig{
