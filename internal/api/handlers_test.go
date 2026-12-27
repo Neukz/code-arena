@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/Neukz/code-arena/internal/db"
+	"github.com/Neukz/code-arena/internal/models"
 	"github.com/Neukz/code-arena/internal/queue"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -35,6 +36,7 @@ type stubStore struct {
 	getLanguageByIDErr              error
 	createdSubmission               db.Submission
 	createSubmissionErr             error
+	createSubmissionCalls           int
 	markSubmissionFailedErr         error
 	lastMarkSubmissionFailed        db.MarkSubmissionFailedParams
 	submissionByID                  db.Submission
@@ -72,6 +74,7 @@ func (s *stubStore) GetLanguageByID(ctx context.Context, id string) (db.Language
 }
 
 func (s *stubStore) CreateSubmission(ctx context.Context, arg db.CreateSubmissionParams) (db.Submission, error) {
+	s.createSubmissionCalls++
 	if s.createSubmissionErr != nil {
 		return db.Submission{}, s.createSubmissionErr
 	}
@@ -104,6 +107,34 @@ func closeBody(t *testing.T, body io.ReadCloser) {
 	t.Helper()
 	if err := body.Close(); err != nil {
 		t.Errorf("close body: %v", err)
+	}
+}
+
+// recordingPublisher counts published jobs.
+type recordingPublisher struct {
+	calls int
+}
+
+func (p *recordingPublisher) Publish(ctx context.Context, job models.SubmissionJob) error {
+	p.calls++
+	return nil
+}
+
+// assertError checks the status code and the error envelope's code and message.
+func assertError(t *testing.T, resp *http.Response, status int, code, message string) {
+	t.Helper()
+	if resp.StatusCode != status {
+		t.Fatalf("expected status %d, got %d", status, resp.StatusCode)
+	}
+	if ct := resp.Header.Get("Content-Type"); !strings.HasPrefix(ct, "application/json") {
+		t.Errorf("expected a JSON error body, got Content-Type %q", ct)
+	}
+	var body ErrorResponse
+	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
+		t.Fatalf("decode error body: %v", err)
+	}
+	if body.Error.Code != code || body.Error.Message != message {
+		t.Errorf("error = {%q, %q}, want {%q, %q}", body.Error.Code, body.Error.Message, code, message)
 	}
 }
 
@@ -312,9 +343,7 @@ func TestGetProblem_NotFound(t *testing.T) {
 	}
 	defer closeBody(t, resp.Body)
 
-	if resp.StatusCode != http.StatusNotFound {
-		t.Fatalf("expected status 404, got %d", resp.StatusCode)
-	}
+	assertError(t, resp, http.StatusNotFound, "not_found", "problem not found")
 }
 
 func TestListLanguages(t *testing.T) {
@@ -416,93 +445,6 @@ func TestCreateSubmission(t *testing.T) {
 	}
 }
 
-func TestCreateSubmission_InvalidProblemID(t *testing.T) {
-	h := makeHandler(&stubStore{}, &queue.StubPublisher{})
-	ts := httptest.NewServer(h.Routes())
-	defer ts.Close()
-
-	reqBody, _ := json.Marshal(CreateSubmissionRequest{
-		ProblemID:  "not-a-uuid",
-		LanguageID: "python",
-		SourceCode: "print('hello')",
-	})
-
-	resp, err := http.Post(ts.URL+"/api/v1/submissions", "application/json", bytes.NewReader(reqBody))
-	if err != nil {
-		t.Fatalf("http.Post: %v", err)
-	}
-	defer closeBody(t, resp.Body)
-
-	if resp.StatusCode != http.StatusBadRequest {
-		t.Fatalf("expected status 400, got %d", resp.StatusCode)
-	}
-}
-
-func TestCreateSubmission_MissingProblemID(t *testing.T) {
-	h := makeHandler(&stubStore{}, &queue.StubPublisher{})
-	ts := httptest.NewServer(h.Routes())
-	defer ts.Close()
-
-	reqBody, _ := json.Marshal(CreateSubmissionRequest{
-		LanguageID: "python",
-		SourceCode: "print('hello')",
-	})
-
-	resp, err := http.Post(ts.URL+"/api/v1/submissions", "application/json", bytes.NewReader(reqBody))
-	if err != nil {
-		t.Fatalf("http.Post: %v", err)
-	}
-	defer closeBody(t, resp.Body)
-
-	if resp.StatusCode != http.StatusBadRequest {
-		t.Fatalf("expected status 400, got %d", resp.StatusCode)
-	}
-}
-
-func TestCreateSubmission_MissingLanguageID(t *testing.T) {
-	uid := mustUUID(uuidBytes())
-	h := makeHandler(&stubStore{}, &queue.StubPublisher{})
-	ts := httptest.NewServer(h.Routes())
-	defer ts.Close()
-
-	reqBody, _ := json.Marshal(CreateSubmissionRequest{
-		ProblemID:  uid.String(),
-		SourceCode: "print('hello')",
-	})
-
-	resp, err := http.Post(ts.URL+"/api/v1/submissions", "application/json", bytes.NewReader(reqBody))
-	if err != nil {
-		t.Fatalf("http.Post: %v", err)
-	}
-	defer closeBody(t, resp.Body)
-
-	if resp.StatusCode != http.StatusBadRequest {
-		t.Fatalf("expected status 400, got %d", resp.StatusCode)
-	}
-}
-
-func TestCreateSubmission_MissingSourceCode(t *testing.T) {
-	uid := mustUUID(uuidBytes())
-	h := makeHandler(&stubStore{}, &queue.StubPublisher{})
-	ts := httptest.NewServer(h.Routes())
-	defer ts.Close()
-
-	reqBody, _ := json.Marshal(CreateSubmissionRequest{
-		ProblemID:  uid.String(),
-		LanguageID: "python",
-	})
-
-	resp, err := http.Post(ts.URL+"/api/v1/submissions", "application/json", bytes.NewReader(reqBody))
-	if err != nil {
-		t.Fatalf("http.Post: %v", err)
-	}
-	defer closeBody(t, resp.Body)
-
-	if resp.StatusCode != http.StatusBadRequest {
-		t.Fatalf("expected status 400, got %d", resp.StatusCode)
-	}
-}
-
 func TestCreateSubmission_CreateSubmissionDBError(t *testing.T) {
 	uid := mustUUID(uuidBytes())
 	store := &stubStore{
@@ -536,92 +478,52 @@ func TestCreateSubmission_CreateSubmissionDBError(t *testing.T) {
 	}
 }
 
-func TestCreateSubmission_ProblemNotFound(t *testing.T) {
+func TestCreateSubmission_RejectsInvalidInput(t *testing.T) {
 	uid := mustUUID(uuidBytes())
-	store := &stubStore{
-		getProblemByIDErr: pgx.ErrNoRows,
+	valid := func() *stubStore {
+		return &stubStore{problemByID: db.Problem{ID: uid}, languageByID: db.Language{ID: "python"}}
+	}
+	body := func(r CreateSubmissionRequest) string {
+		b, _ := json.Marshal(r)
+		return string(b)
 	}
 
-	h := makeHandler(store, &queue.StubPublisher{})
-	ts := httptest.NewServer(h.Routes())
-	defer ts.Close()
-
-	reqBody, _ := json.Marshal(CreateSubmissionRequest{
-		ProblemID:  uid.String(),
-		LanguageID: "python",
-		SourceCode: "print('hello')",
-	})
-
-	resp, err := http.Post(ts.URL+"/api/v1/submissions", "application/json", bytes.NewReader(reqBody))
-	if err != nil {
-		t.Fatalf("http.Post: %v", err)
+	tests := []struct {
+		name    string
+		store   *stubStore
+		body    string
+		message string
+	}{
+		{"malformed json", valid(), "{not json", "invalid json body"},
+		{"missing problem_id", valid(), body(CreateSubmissionRequest{LanguageID: "python", SourceCode: "x"}), "problem_id is required"},
+		{"malformed problem_id", valid(), body(CreateSubmissionRequest{ProblemID: "not-a-uuid", LanguageID: "python", SourceCode: "x"}), "problem_id must be a valid uuid"},
+		{"missing language_id", valid(), body(CreateSubmissionRequest{ProblemID: uid.String(), SourceCode: "x"}), "language_id is required"},
+		{"missing source_code", valid(), body(CreateSubmissionRequest{ProblemID: uid.String(), LanguageID: "python"}), "source_code is required"},
+		{"source_code too long", valid(), body(CreateSubmissionRequest{ProblemID: uid.String(), LanguageID: "python", SourceCode: strings.Repeat("a", maxSourceCodeLength+1)}), "source_code exceeds maximum length"},
+		{"unknown problem", &stubStore{getProblemByIDErr: pgx.ErrNoRows}, body(CreateSubmissionRequest{ProblemID: uid.String(), LanguageID: "python", SourceCode: "x"}), "problem does not exist"},
+		{"unknown language", &stubStore{problemByID: db.Problem{ID: uid}, getLanguageByIDErr: pgx.ErrNoRows}, body(CreateSubmissionRequest{ProblemID: uid.String(), LanguageID: "cobol", SourceCode: "x"}), "language does not exist"},
 	}
-	defer closeBody(t, resp.Body)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			publisher := &recordingPublisher{}
+			ts := httptest.NewServer(makeHandler(tt.store, publisher).Routes())
+			defer ts.Close()
 
-	if resp.StatusCode != http.StatusBadRequest {
-		t.Fatalf("expected status 400, got %d", resp.StatusCode)
-	}
-}
+			resp, err := http.Post(ts.URL+"/api/v1/submissions", "application/json", strings.NewReader(tt.body))
+			if err != nil {
+				t.Fatalf("http.Post: %v", err)
+			}
+			defer closeBody(t, resp.Body)
 
-func TestCreateSubmission_LanguageNotFound(t *testing.T) {
-	uid := mustUUID(uuidBytes())
-	store := &stubStore{
-		problemByID: db.Problem{
-			ID: uid,
-		},
-		getLanguageByIDErr: pgx.ErrNoRows,
-	}
-
-	h := makeHandler(store, &queue.StubPublisher{})
-	ts := httptest.NewServer(h.Routes())
-	defer ts.Close()
-
-	reqBody, _ := json.Marshal(CreateSubmissionRequest{
-		ProblemID:  uid.String(),
-		LanguageID: "python",
-		SourceCode: "print('hello')",
-	})
-
-	resp, err := http.Post(ts.URL+"/api/v1/submissions", "application/json", bytes.NewReader(reqBody))
-	if err != nil {
-		t.Fatalf("http.Post: %v", err)
-	}
-	defer closeBody(t, resp.Body)
-
-	if resp.StatusCode != http.StatusBadRequest {
-		t.Fatalf("expected status 400, got %d", resp.StatusCode)
-	}
-}
-
-func TestCreateSubmission_SourceCodeTooLong(t *testing.T) {
-	uid := mustUUID(uuidBytes())
-	store := &stubStore{
-		problemByID: db.Problem{
-			ID: uid,
-		},
-		languageByID: db.Language{
-			ID: "python",
-		},
-	}
-
-	h := makeHandler(store, &queue.StubPublisher{})
-	ts := httptest.NewServer(h.Routes())
-	defer ts.Close()
-
-	reqBody, _ := json.Marshal(CreateSubmissionRequest{
-		ProblemID:  uid.String(),
-		LanguageID: "python",
-		SourceCode: strings.Repeat("a", maxSourceCodeLength+1),
-	})
-
-	resp, err := http.Post(ts.URL+"/api/v1/submissions", "application/json", bytes.NewReader(reqBody))
-	if err != nil {
-		t.Fatalf("http.Post: %v", err)
-	}
-	defer closeBody(t, resp.Body)
-
-	if resp.StatusCode != http.StatusBadRequest {
-		t.Fatalf("expected status 400, got %d", resp.StatusCode)
+			assertError(t, resp, http.StatusBadRequest, "bad_request", tt.message)
+			// Input is validated before any write: nothing is stored or queued.
+			if tt.store.createSubmissionCalls != 0 {
+				t.Errorf("CreateSubmission called %d times, want 0", tt.store.createSubmissionCalls)
+			}
+			if publisher.calls != 0 {
+				t.Errorf("Publish called %d times, want 0", publisher.calls)
+			}
+		})
 	}
 }
 
@@ -895,9 +797,7 @@ func TestGetSubmission_NotFound(t *testing.T) {
 	}
 	defer closeBody(t, resp.Body)
 
-	if resp.StatusCode != http.StatusNotFound {
-		t.Fatalf("expected status 404, got %d", resp.StatusCode)
-	}
+	assertError(t, resp, http.StatusNotFound, "not_found", "submission not found")
 }
 
 func TestGetSubmission_InvalidID(t *testing.T) {
@@ -911,9 +811,7 @@ func TestGetSubmission_InvalidID(t *testing.T) {
 	}
 	defer closeBody(t, resp.Body)
 
-	if resp.StatusCode != http.StatusBadRequest {
-		t.Fatalf("expected status 400, got %d", resp.StatusCode)
-	}
+	assertError(t, resp, http.StatusBadRequest, "bad_request", "submission id must be a valid uuid")
 }
 
 func TestGetSubmission_DBError(t *testing.T) {

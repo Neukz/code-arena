@@ -49,6 +49,7 @@ cd apps/web && pnpm vitest run __tests__/submit-form.test.tsx
 - Tests migrate with goose's library from `GOOSE_MIGRATION_DIR` (default [`sql/schema`](sql/schema)); no `goose` binary is needed. `DOCKER_HOST` is auto-detected when unset.
 - The sandbox security tests (`Test_Sandbox_*Security`) run in CI on every PR.
 - Frontend tests use Vitest and Testing Library in [`apps/web/__tests__/`](apps/web/__tests__).
+- Test each behaviour at the lowest layer that can show it: logic and edge cases in unit tests (handlers, processor, `lib/`), behaviour against Postgres, RabbitMQ or Docker in integration tests, what a component shows in component tests, and only wiring, configuration and critical journeys end to end, with a few cases per path.
 - Write tests for new behaviour; write the failing test first when fixing a bug.
 
 ## Code map

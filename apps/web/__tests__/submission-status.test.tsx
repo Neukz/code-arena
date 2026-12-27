@@ -161,3 +161,27 @@ test("keeps the last status when a refresh fails", async () => {
   expect(await screen.findByText(/Failed to refresh status: network down/)).toBeInTheDocument();
   expect(screen.getByText("Queued")).toBeInTheDocument();
 });
+
+test.each([
+  ["accepted", "Accepted"],
+  ["wrong_answer", "Wrong answer"],
+  ["runtime_error", "Runtime error"],
+  ["time_limit_exceeded", "Time limit exceeded"],
+  ["memory_limit_exceeded", "Memory limit exceeded"],
+  ["compile_error", "Compile error"],
+  ["internal_error", "Internal error"],
+])("shows the %s verdict as %s, overall and per test case", (verdict, label) => {
+  const completed = submission({
+    status: "completed",
+    overall_verdict: verdict,
+    results: [
+      { test_case_id: "tc-1", name: "Sample 1", verdict, input: "1", expected_output: "1", stdout: "" },
+      { test_case_id: "tc-2", name: "Hidden 1", verdict },
+    ],
+  });
+  vi.mocked(getSubmission).mockResolvedValue(completed);
+
+  renderStatus(completed);
+
+  expect(screen.getAllByText(label, { exact: true })).toHaveLength(3);
+});
