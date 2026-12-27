@@ -62,7 +62,7 @@ Deleting a problem deletes its test cases, and deleting a submission deletes its
 
 ## Job queue
 
-Topology ([`internal/queue/topology.go`](../internal/queue/topology.go)): a direct exchange `jobs` with the durable queue `jobs` (routing key `jobs`), and a direct dead-letter exchange `jobs.dlx` with the durable queue `jobs.dlq` (routing key `jobs.dlq`). The `jobs` queue dead-letters to `jobs.dlx` with routing key `jobs.dlq`, so nothing published to `jobs` can reach the DLQ directly ([ADR 0015](adr/0015-dedicated-dead-letter-exchange.md)). The message is `models.SubmissionJob`.
+Topology ([`internal/queue/topology.go`](../internal/queue/topology.go)): a direct exchange `jobs` with the queue `jobs` (routing key `jobs`), and a direct dead-letter exchange `jobs.dlx` with the queue `jobs.dlq` (routing key `jobs.dlq`). Both queues are quorum queues ([ADR 0016](adr/0016-quorum-queues-and-broker-counted-retries.md)). The `jobs` queue dead-letters to `jobs.dlx` with routing key `jobs.dlq`, so nothing published to `jobs` can reach the DLQ directly ([ADR 0015](adr/0015-dedicated-dead-letter-exchange.md)). Dead-lettering is at-least-once: a message stays in `jobs` until `jobs.dlq` has confirmed it. The message is `models.SubmissionJob`.
 
 ```mermaid
 flowchart LR
@@ -70,23 +70,23 @@ flowchart LR
     ex -->|key jobs| q[queue jobs]
     q -->|deliver| w[worker]
     w -->|handled: ack| done((done))
-    w -->|transient, retries left: republish with x-retry-count + 1, then ack| ex
-    w -->|permanent, retries used up, or malformed body: nack, no requeue| q
-    w -->|republish failed: nack, requeue| q
-    q -->|dead-letter, key jobs.dlq| dlx{{exchange jobs.dlx}}
+    w -->|transient, retries left: reject, requeue| q
+    w -->|permanent, retries used up, or malformed body: reject, no requeue| q
+    w -.->|crashed: no ack, broker requeues| q
+    q -->|dead-letter, key jobs.dlq; also on delivery limit| dlx{{exchange jobs.dlx}}
     dlx -->|key jobs.dlq| dlq[queue jobs.dlq]
 ```
 
-A retry is a republish of a copy plus an ack of the original, not a requeue: the copy carries the retry count and goes to the back of the queue. The original is requeued (`nack` with requeue) only if that republish fails. "Up to 3 retries" means up to 4 attempts in all. The republish is not confirmed by the broker yet, so a retry can be lost ([roadmap](roadmap.md#confirm-retry-republishes)).
+A retry is a requeue: the worker rejects the message with requeue, and the broker redelivers it. The broker counts failed deliveries in the `x-delivery-count` header and dead-letters a message after `queue.MaxRetries` (3) retries, which is the `jobs` queue's delivery limit, so "up to 3 retries" means up to 4 attempts in all. The worker rejects rather than nacks because only a reject counts towards the limit. A worker that dies without acknowledging a job also counts as a failed delivery, so a job that keeps crashing workers still ends up in the DLQ.
 
 - **Publishing (API):** publisher confirms. If the publish or its confirm fails, the API marks the submission `failed` and returns `503`, so no row is left in `pending`.
 - **Consuming (worker):** manual ack, prefetch 1, one job at a time.
   - Success, including any verdict: ack.
-  - Transient error (database, Docker): the message is republished with `x-retry-count + 1`, up to 3 retries, then dead-lettered. The submission stays `running` during retries.
+  - Transient error (database, Docker): the message is rejected with requeue, up to 3 retries, then dead-lettered. The submission stays `running` during retries.
   - Permanent error (`queue.Permanent`, e.g. a language with no run command, a result-count mismatch, a recovered panic): dead-lettered at once, without retries.
 - **Dead-lettering:** just before a job goes to the DLQ, the consumer's dead-letter callback (`RecordDeadLetter` in [`internal/worker/processor.go`](../internal/worker/processor.go)) marks its submission `failed` with the job's last error ([ADR 0014](adr/0014-mark-failed-on-dead-letter.md)). If that write fails, the error is logged and the job is dead-lettered anyway. A malformed message has no submission to mark.
 - **Idempotency:** a redelivered job for an already `completed` submission is skipped; results are upserted per (submission, test case).
-- **Known gap:** if the database is unavailable when a job is dead-lettered, the submission stays `pending` or `running` while the job sits in the DLQ.
+- **Known gaps:** the submission stays `pending` or `running` while its job sits in the DLQ if the database is unavailable when the job is dead-lettered, or if the broker dead-lettered it after worker crashes, since the callback never runs then ([roadmap](roadmap.md#fail-stuck-submissions)).
 
 ## Sandbox
 

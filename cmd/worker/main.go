@@ -20,9 +20,8 @@ import (
 )
 
 const (
-	consumerPrefetch   = 1
-	consumerMaxRetries = 3
-	shutdownTimeout    = 15 * time.Second
+	consumerPrefetch = 1
+	shutdownTimeout  = 15 * time.Second
 )
 
 func main() {
@@ -70,7 +69,7 @@ func run() error {
 	processor := worker.NewProcessor(queries, runner, log)
 	handler := worker.Recover(processor.Process, log)
 
-	consumer, err := queue.NewConsumer(amqpConn, handler, processor.RecordDeadLetter, log, consumerPrefetch, consumerMaxRetries)
+	consumer, err := queue.NewConsumer(amqpConn, handler, processor.RecordDeadLetter, log, consumerPrefetch)
 	if err != nil {
 		return err
 	}

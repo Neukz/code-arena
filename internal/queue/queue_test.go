@@ -371,7 +371,7 @@ func TestConsumerAcksOnSuccess(t *testing.T) {
 		return nil
 	}
 
-	consumer, err := queue.NewConsumer(conn, handler, nil, discardLogger(), 1, 3)
+	consumer, err := queue.NewConsumer(conn, handler, nil, discardLogger(), 1)
 	if err != nil {
 		t.Fatalf("failed to create consumer: %v", err)
 	}
@@ -426,12 +426,14 @@ func TestConsumerRoutesToDLQAfterMaxRetries(t *testing.T) {
 	}
 	defer closeWithErrorCheck(t, pub)
 
+	var calls atomic.Int32
 	handler := func(ctx context.Context, job models.SubmissionJob) error {
+		calls.Add(1)
 		return errors.New("always fail")
 	}
 
 	onDeadLetter, deadLetters := recordDeadLetters()
-	consumer, err := queue.NewConsumer(conn, handler, onDeadLetter, discardLogger(), 1, 2)
+	consumer, err := queue.NewConsumer(conn, handler, onDeadLetter, discardLogger(), 1)
 	if err != nil {
 		t.Fatalf("failed to create consumer: %v", err)
 	}
@@ -462,7 +464,67 @@ func TestConsumerRoutesToDLQAfterMaxRetries(t *testing.T) {
 	if err := waitForQueueEmpty(t, conn, queue.QueueName); err != nil {
 		t.Fatalf("main queue not empty: %v", err)
 	}
+	// The first attempt plus one per retry; the DLQ count above makes this final.
+	if got, want := calls.Load(), int32(queue.MaxRetries+1); got != want {
+		t.Errorf("handler called %d times, want %d", got, want)
+	}
 	expectDeadLetter(t, deadLetters, job, "always fail")
+}
+
+// A worker that dies while holding a job never acks or rejects it. The broker counts
+// each such delivery, so a job that keeps killing workers still reaches the DLQ.
+func TestCrashedDeliveriesAreDeadLettered(t *testing.T) {
+	ctr, url := startRabbitMQ(t)
+	defer func() { _ = ctr.Terminate(context.Background()) }()
+
+	conn, err := amqp.Dial(url)
+	if err != nil {
+		t.Fatalf("failed to dial rabbitmq: %v", err)
+	}
+	defer closeWithErrorCheck(t, conn)
+
+	pub, err := queue.NewPublisher(conn)
+	if err != nil {
+		t.Fatalf("failed to create publisher: %v", err)
+	}
+	defer closeWithErrorCheck(t, pub)
+
+	pctx, pcancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer pcancel()
+	if err := pub.Publish(pctx, models.SubmissionJob{SubmissionID: "a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a51"}); err != nil {
+		t.Fatalf("publish failed: %v", err)
+	}
+
+	// The first delivery plus one per retry.
+	for attempt := 1; attempt <= queue.MaxRetries+1; attempt++ {
+		crashed, err := amqp.Dial(url)
+		if err != nil {
+			t.Fatalf("dial: %v", err)
+		}
+		ch, err := crashed.Channel()
+		if err != nil {
+			t.Fatalf("open channel: %v", err)
+		}
+		if _, ok, err := ch.Get(queue.QueueName, false); err != nil || !ok {
+			t.Fatalf("attempt %d: get = %v, %v; want a delivery", attempt, ok, err)
+		}
+		// Closing the connection without an ack is what a crashed worker looks like to the broker.
+		if err := crashed.Close(); err != nil {
+			t.Fatalf("close: %v", err)
+		}
+		if attempt <= queue.MaxRetries {
+			if err := waitForQueueMessageCount(t, conn, queue.QueueName, 1); err != nil {
+				t.Fatalf("attempt %d: job not requeued: %v", attempt, err)
+			}
+		}
+	}
+
+	if err := waitForQueueMessageCount(t, conn, queue.DLQQueueName, 1); err != nil {
+		t.Fatalf("dlq message count: %v", err)
+	}
+	if err := waitForQueueEmpty(t, conn, queue.QueueName); err != nil {
+		t.Fatalf("main queue not empty: %v", err)
+	}
 }
 
 func TestConsumerDeadLettersPermanentErrorsWithoutRetry(t *testing.T) {
@@ -488,7 +550,7 @@ func TestConsumerDeadLettersPermanentErrorsWithoutRetry(t *testing.T) {
 	}
 
 	onDeadLetter, deadLetters := recordDeadLetters()
-	consumer, err := queue.NewConsumer(conn, handler, onDeadLetter, discardLogger(), 1, 3)
+	consumer, err := queue.NewConsumer(conn, handler, onDeadLetter, discardLogger(), 1)
 	if err != nil {
 		t.Fatalf("failed to create consumer: %v", err)
 	}
@@ -545,15 +607,17 @@ func TestConsumerRetriesThenSucceeds(t *testing.T) {
 	defer closeWithErrorCheck(t, pub)
 
 	var attempts atomic.Int32
+	succeeded := make(chan struct{})
 	handler := func(ctx context.Context, job models.SubmissionJob) error {
 		if attempts.Add(1) < 2 {
 			return errors.New("retry once")
 		}
+		close(succeeded)
 		return nil
 	}
 
 	onDeadLetter, deadLetters := recordDeadLetters()
-	consumer, err := queue.NewConsumer(conn, handler, onDeadLetter, discardLogger(), 1, 3)
+	consumer, err := queue.NewConsumer(conn, handler, onDeadLetter, discardLogger(), 1)
 	if err != nil {
 		t.Fatalf("failed to create consumer: %v", err)
 	}
@@ -578,6 +642,12 @@ func TestConsumerRetriesThenSucceeds(t *testing.T) {
 		t.Fatalf("publish failed: %v", err)
 	}
 
+	// The queue counts only ready messages, so it looks empty while a delivery is in flight.
+	select {
+	case <-succeeded:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for the retry to succeed")
+	}
 	if err := waitForQueueEmpty(t, conn, queue.QueueName); err != nil {
 		t.Fatalf("main queue not empty: %v", err)
 	}

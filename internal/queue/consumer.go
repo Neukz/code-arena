@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"maps"
 
 	"github.com/Neukz/code-arena/internal/models"
 	amqp "github.com/rabbitmq/amqp091-go"
@@ -37,22 +36,21 @@ func (e permanentError) Unwrap() error        { return e.err }
 func (e permanentError) Is(target error) bool { return target == ErrPermanent }
 
 // Consumer consumes SubmissionJob messages from the jobs queue with manual ack
-// and a configurable prefetch count. Failed messages are retried up to
-// MaxRetries using the x-retry-count header, then routed to jobs.dlq.
+// and a configurable prefetch count. A failed message is requeued, and the
+// broker counts its deliveries; after MaxRetries retries it goes to jobs.dlq.
 type Consumer struct {
 	channel      *amqp.Channel
 	handler      Handler
 	onDeadLetter DeadLetterFunc
 	log          *slog.Logger
 	prefetch     int
-	maxRetries   int
 	queue        string
 }
 
 // NewConsumer creates a consumer from an existing AMQP connection. It configures
 // QoS/prefetch, declares the required topology, and prepares a manual-ack consumer.
 // onDeadLetter may be nil.
-func NewConsumer(conn *amqp.Connection, handler Handler, onDeadLetter DeadLetterFunc, log *slog.Logger, prefetch, maxRetries int) (*Consumer, error) {
+func NewConsumer(conn *amqp.Connection, handler Handler, onDeadLetter DeadLetterFunc, log *slog.Logger, prefetch int) (*Consumer, error) {
 	ch, err := conn.Channel()
 	if err != nil {
 		return nil, fmt.Errorf("open channel: %w", err)
@@ -74,7 +72,6 @@ func NewConsumer(conn *amqp.Connection, handler Handler, onDeadLetter DeadLetter
 		onDeadLetter: onDeadLetter,
 		log:          log,
 		prefetch:     prefetch,
-		maxRetries:   maxRetries,
 		queue:        QueueName,
 	}, nil
 }
@@ -112,7 +109,7 @@ func (c *Consumer) handle(msg amqp.Delivery) {
 	var job models.SubmissionJob
 	if err := json.Unmarshal(msg.Body, &job); err != nil {
 		c.log.Error("failed to unmarshal job", slog.String("error", err.Error()))
-		_ = msg.Nack(false, false)
+		_ = msg.Reject(false)
 		return
 	}
 
@@ -127,7 +124,7 @@ func (c *Consumer) handle(msg amqp.Delivery) {
 }
 
 func (c *Consumer) handleError(msg amqp.Delivery, job models.SubmissionJob, handlerErr error) {
-	retries := retryCount(msg.Headers)
+	retries := deliveryCount(msg.Headers)
 	c.log.Error("job handler failed",
 		slog.String("submission_id", job.SubmissionID),
 		slog.String("error", handlerErr.Error()),
@@ -140,36 +137,15 @@ func (c *Consumer) handleError(msg amqp.Delivery, job models.SubmissionJob, hand
 		return
 	}
 
-	if retries >= c.maxRetries {
+	if retries >= MaxRetries {
 		c.log.Error("max retries exceeded, sending message to dlq", slog.String("submission_id", job.SubmissionID))
 		c.deadLetter(msg, job, handlerErr)
 		return
 	}
 
-	headers := amqp.Table{}
-	maps.Copy(headers, msg.Headers)
-	headers[retryHeader] = retries + 1
-
-	if err := c.channel.PublishWithContext(
-		context.Background(),
-		ExchangeName,
-		RoutingKey,
-		false, // mandatory
-		false, // immediate
-		amqp.Publishing{
-			ContentType:  msg.ContentType,
-			DeliveryMode: msg.DeliveryMode,
-			Headers:      headers,
-			Body:         msg.Body,
-		},
-	); err != nil {
-		c.log.Error("failed to republish for retry", slog.String("error", err.Error()))
-		_ = msg.Nack(false, true)
-		return
-	}
-
-	if err := msg.Ack(false); err != nil {
-		c.log.Error("failed to ack retry message", slog.String("error", err.Error()))
+	// Reject, not nack: only a reject counts towards the queue's delivery limit.
+	if err := msg.Reject(true); err != nil {
+		c.log.Error("failed to requeue message for retry", slog.String("error", err.Error()))
 	}
 }
 
@@ -178,20 +154,13 @@ func (c *Consumer) deadLetter(msg amqp.Delivery, job models.SubmissionJob, err e
 	if c.onDeadLetter != nil {
 		c.onDeadLetter(context.Background(), job, err)
 	}
-	_ = msg.Nack(false, false)
+	_ = msg.Reject(false)
 }
 
-const retryHeader = "x-retry-count"
-
-func retryCount(headers amqp.Table) int {
-	if headers == nil {
-		return 0
-	}
-	v, ok := headers[retryHeader]
-	if !ok {
-		return 0
-	}
-	switch n := v.(type) {
+// deliveryCount returns how many earlier deliveries of the message failed, as
+// counted by the quorum queue in the x-delivery-count header (absent on the first).
+func deliveryCount(headers amqp.Table) int {
+	switch n := headers["x-delivery-count"].(type) {
 	case int:
 		return n
 	case int32:

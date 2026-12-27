@@ -2,6 +2,7 @@
 
 - **Status:** Accepted
 - **Amends:** [ADR 0010](0010-dead-letter-permanent-failures.md)
+- **Amended by:** [ADR 0016](0016-quorum-queues-and-broker-counted-retries.md)
 - **Date:** 2026-12-25
 - **Introduced in:** #27
 

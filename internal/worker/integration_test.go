@@ -284,7 +284,7 @@ func TestWorker_ProcessesQueuedSubmission(t *testing.T) {
 
 	processor := worker.NewProcessor(queries, &fakeRunner{}, discardLogger())
 	handler := worker.Recover(processor.Process, discardLogger())
-	consumer, err := queue.NewConsumer(conn, handler, processor.RecordDeadLetter, discardLogger(), 1, 3)
+	consumer, err := queue.NewConsumer(conn, handler, processor.RecordDeadLetter, discardLogger(), 1)
 	if err != nil {
 		t.Fatalf("failed to create consumer: %v", err)
 	}
@@ -389,7 +389,7 @@ func (e *workerEnv) run(t *testing.T, repo worker.Repository, runner worker.Sand
 	t.Cleanup(func() { closeWithErrorCheck(t, pub) })
 
 	processor := worker.NewProcessor(repo, runner, discardLogger())
-	consumer, err := queue.NewConsumer(e.conn, worker.Recover(processor.Process, discardLogger()), processor.RecordDeadLetter, discardLogger(), 1, 3)
+	consumer, err := queue.NewConsumer(e.conn, worker.Recover(processor.Process, discardLogger()), processor.RecordDeadLetter, discardLogger(), 1)
 	if err != nil {
 		t.Fatalf("failed to create consumer: %v", err)
 	}
