@@ -1,7 +1,7 @@
 # 0010. Dead-letter permanent failures without retrying
 
 - **Status:** Accepted
-- **Amended by:** [ADR 0014](0014-mark-failed-on-dead-letter.md)
+- **Amended by:** [ADR 0014](0014-mark-failed-on-dead-letter.md), [ADR 0016](0016-quorum-queues-and-broker-counted-retries.md)
 - **Date:** 2026-12-23
 - **Introduced in:** #21
 

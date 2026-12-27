@@ -16,21 +16,17 @@ Turn the README into what a visitor reads first.
 
 ## Correctness and security
 
-### Confirm retry republishes
+### Fail stuck submissions
 
-To retry a job, the worker publishes a copy with `x-retry-count + 1` and then acks the original (`handleError` in [`internal/queue/consumer.go`](../internal/queue/consumer.go)). The consumer's channel is not in confirm mode and the publish uses `mandatory=false`, so the worker acks the original without knowing whether the broker stored the copy. If the broker crashes before the copy is persisted, or the copy cannot be routed, the job disappears: the original is acked, the copy never arrives, and nothing reaches the DLQ. The submission stays `running` with no trace in RabbitMQ.
+A submission can stay `pending` or `running` for good: its job was dead-lettered by the broker after worker crashes, so the dead-letter callback never ran; the database was down when the callback tried to mark it `failed`; or its job was removed from the queue or DLQ by hand (see [architecture](architecture.md#job-queue)). The status page then polls forever. A periodic sweep marks such submissions `failed`.
 
-- [ ] The consumer channel is in confirm mode; the worker waits for the republished copy's confirmation (`PublishWithDeferredConfirm`) before acking the original, and requeues the original (`nack` with requeue) on a negative or missing confirmation.
-- [ ] Republishes are `mandatory`; a returned, unroutable copy is treated like a failed confirmation.
-- [ ] Requeueing after a failed confirmation or a returned copy is delayed and capped: after a few consecutive failures the job is dead-lettered (or, if that also fails, logged and dropped), so an unhealthy broker or a broken topology cannot make a worker spin on one job.
-- [ ] A queue test covers a failed confirmation: the original is requeued, not lost.
+- [ ] Submissions still `pending` or `running` after a threshold, measured from `updated_at`, are marked `failed` with an error message saying the job did not finish. The threshold is longer than any job can take with all its retries (the per-test timeout times the number of test cases, plus container overhead, times 4 attempts) and is configurable, with the default documented in [`.env.example`](../.env.example).
+- [ ] The sweep is one idempotent `UPDATE ... WHERE status IN ('pending', 'running') AND updated_at < now() - threshold`, so several workers running it at once do no harm.
+- [ ] It runs in the worker on a fixed interval and stops with graceful shutdown.
+- [ ] A job that finishes after its submission was swept is handled on purpose, with a test. Today the completion update skips only `completed` rows, so a late result replaces a swept `failed`: either keep that (the real result wins) or make `failed` final too.
 
-Behaviour change to accept: retries become at-least-once instead of at-most-once. When the worker cannot tell whether the copy was stored (a confirmation times out, or the ack of the original is lost), both copies survive and the job can run twice, possibly on two workers at once, with more attempts than the retry limit. Results stay correct (upserts, a single `completed` transition) but the sandbox work is wasted. Claiming the submission atomically before running it would prevent parallel duplicates, but a status check alone cannot do it: a retry finds the row already `running` (see [ADR 0014](adr/0014-mark-failed-on-dead-letter.md)), so the claim needs its own column, such as the claiming attempt's id or a lease expiry (schema change, **ask first**).
-
-Alternative to weigh: quorum queues with a `delivery-limit` count redeliveries in the broker and dead-letter after the limit, so the worker could `nack` with requeue instead of republishing, and the custom retry header goes away. They also support at-least-once dead-lettering, which classic queues do not. Switching means recreating the `jobs` and `jobs.dlq` queues on existing brokers, since a queue's type cannot change in place.
-
-**Verify:** `go test ./internal/queue/...`
-**Files:** `internal/queue/consumer.go`, `internal/queue/queue_test.go`
+**Verify:** `go test ./internal/worker/... ./internal/db/...`
+**Files:** `sql/queries/submissions.sql`, `internal/db/`, `internal/worker/sweeper.go`, `cmd/worker/main.go`, `internal/config/config.go`, `.env.example`, `docs/architecture.md`
 
 ### Rate limiting on submissions
 
@@ -43,6 +39,23 @@ Every submission costs a sandbox container, so `POST /api/v1/submissions` needs 
 
 **Verify:** `go test ./internal/api/... -run RateLimit`
 **Files:** `internal/api/middleware.go`, `internal/api/routes.go`, `internal/api/handlers_test.go`, `internal/config/config.go`, `.env.example`
+
+### Delay retries
+
+A failed job is redelivered at once (see [architecture](architecture.md#job-queue)), so an error that lasts longer than a moment, such as a database restart, uses up all its retries within milliseconds and the submission ends `failed`. Wait before each retry, with a delay that grows per attempt (for example 5 s, 20 s, 60 s) plus random jitter, so short glitches are retried quickly, longer outages are still covered, and jobs that failed together do not all retry at the same instant. Changing the retry policy needs agreement (**ask first**).
+
+Two ways to build it; weigh them first:
+
+- **The worker waits before rejecting:** simple and allows any schedule, but with prefetch 1 the worker is blocked while it holds the job (about 85 s in all for the example delays), and a worker stopped during the wait uses up an attempt.
+- **Broker-side retry queues:** a failed job goes to a retry queue whose message TTL dead-letters it back into `jobs`, so the worker stays free. A growing delay needs one queue per step, because a queue expires messages only from its head. The broker's delivery count restarts on each pass, so the retry count moves back into the worker's hands, and the topology grows (queue names, **ask first**).
+
+- [ ] Retries wait with a growing, jittered delay; the delays are constants next to `queue.MaxRetries`.
+- [ ] A job still gets at most `queue.MaxRetries` retries, and a job that keeps crashing workers still reaches the DLQ.
+- [ ] Graceful shutdown does not wait out a pending delay.
+- [ ] The [stuck-submission sweep](#fail-stuck-submissions) threshold covers the added delays.
+
+**Verify:** `go test ./internal/queue/...` with a test that a retry arrives no earlier than its delay.
+**Files:** `internal/queue/consumer.go`, `internal/queue/topology.go`, `internal/queue/queue_test.go`, `docs/architecture.md`, a new ADR
 
 ## CI and delivery
 
@@ -190,7 +203,7 @@ Expose Prometheus metrics and document how the system scales.
 A worker runs one submission at a time (prefetch 1, a constant in [`cmd/worker/main.go`](../cmd/worker/main.go)). Add a fixed pool so one worker runs several submissions at once, capped by a configurable limit that also sets the prefetch, and by how many containers the host can run. `amqp091` channels are not safe for concurrent ack, nack or publish: give each goroutine its own channel or serialize channel calls. More worker replicas already add capacity, so measure with the metrics first.
 
 - [ ] One worker runs up to the configured number of submissions concurrently; prefetch equals that number.
-- [ ] Ack, nack and retry republish never race on a shared channel.
+- [ ] Ack and reject never race on a shared channel.
 - [ ] Test cases within one submission still run sequentially.
 - [ ] Graceful shutdown stops consuming, then waits for in-flight jobs.
 
