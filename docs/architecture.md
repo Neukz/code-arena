@@ -142,10 +142,12 @@ All configuration is environment variables; [`.env.example`](../.env.example) do
 
 [`docker-compose.yml`](../docker-compose.yml) runs the whole stack with `docker compose up --build`:
 
-- `postgres` and `rabbitmq`, with health checks.
+- `postgres` and `rabbitmq`, with health checks that pass only once they accept connections (`pg_isready`, and `rabbitmq-diagnostics check_port_connectivity` rather than `ping`, which passes before the AMQP listener is up).
 - `migrate`: one-shot `goose up`; `api` and `worker` start only after it succeeds.
 - `executor-python`, `executor-javascript`, `executor-go`: one-shot services that only build the executor images the worker needs.
 - `api` (port 8080), `worker` (mounts the host Docker socket), `web` (port 3000).
+
+Compose has a single health check per service, used by `depends_on: service_healthy` and `docker compose up --wait`, so each one means "ready for what depends on it". The API's checks `/readyz` (the database answers); the web app's checks its own [`/healthz`](../apps/web/app/healthz/route.ts), which calls nothing else, so its health does not depend on the API. Every service built from this repository has `pull_policy: build`: Compose builds it from source (reusing the build cache) and never pulls an image of the same name from a registry.
 
 The worker has no fixed container name, so `docker compose up --scale worker=N` runs N competing consumers on one queue. The root [`Dockerfile`](../Dockerfile) builds the `api`, `worker` and `migrate` images as separate targets.
 
