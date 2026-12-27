@@ -227,7 +227,7 @@ func reverseString(s string) string {
 	return string(runes)
 }
 
-func TestWorker_EndToEnd(t *testing.T) {
+func TestWorker_ProcessesQueuedSubmission(t *testing.T) {
 	ctx := context.Background()
 
 	queries, _, cleanupDB := setupDBForWorker(t)
