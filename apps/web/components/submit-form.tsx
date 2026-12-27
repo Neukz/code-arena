@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { CodeEditor } from "./code-editor";
 import { LanguageSelect } from "./language-select";
 import { createSubmission } from "@/lib/api";
+import { useSessionStorage } from "@/lib/session-storage";
 import type { Language, ProblemDetail } from "@/types";
 
 const LANGUAGE_STORAGE_KEY = "codearena:language";
@@ -21,35 +22,18 @@ export function SubmitForm({
   languages: Language[];
 }) {
   const router = useRouter();
-  const [languageId, setLanguageId] = useState<string>(() => {
-    if (typeof window === "undefined") {
-      return languages[0]?.id ?? "";
-    }
-    const stored = sessionStorage.getItem(LANGUAGE_STORAGE_KEY);
-    return stored && languages.some((l) => l.id === stored)
-      ? stored
-      : (languages[0]?.id ?? "");
-  });
-  const [code, setCode] = useState(() => {
-    if (typeof window === "undefined") {
-      return "";
-    }
-    return sessionStorage.getItem(draftKey(problem.id)) ?? "";
-  });
+  const defaultLanguage = languages[0]?.id ?? "";
+  const [storedLanguage, setLanguageId] = useSessionStorage(LANGUAGE_STORAGE_KEY, defaultLanguage);
+  const languageId =
+    storedLanguage && languages.some((l) => l.id === storedLanguage)
+      ? storedLanguage
+      : defaultLanguage;
+  const [storedCode, setCode] = useSessionStorage(draftKey(problem.id), "");
+  const code = storedCode ?? "";
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  function handleCodeChange(value: string) {
-    setCode(value);
-    sessionStorage.setItem(draftKey(problem.id), value);
-  }
-
-  function handleLanguageChange(value: string) {
-    setLanguageId(value);
-    sessionStorage.setItem(LANGUAGE_STORAGE_KEY, value);
-  }
-
-  async function handleSubmit(e: React.FormEvent) {
+  async function handleSubmit(e: React.SubmitEvent) {
     e.preventDefault();
     if (!languageId || isSubmitting) return;
 
@@ -80,7 +64,7 @@ export function SubmitForm({
         <LanguageSelect
           languages={languages}
           value={languageId}
-          onChange={handleLanguageChange}
+          onChange={setLanguageId}
         />
         <button
           type="submit"
@@ -95,7 +79,7 @@ export function SubmitForm({
         <CodeEditor
           language={monacoLanguage(languageId, languages)}
           value={code}
-          onChange={handleCodeChange}
+          onChange={setCode}
         />
       </div>
 

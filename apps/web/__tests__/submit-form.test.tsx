@@ -1,4 +1,6 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
+import { hydrateRoot } from "react-dom/client";
+import { renderToString } from "react-dom/server";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, expect, test, vi } from "vitest";
 import { SubmitForm } from "@/components/submit-form";
@@ -96,4 +98,58 @@ test("shows the API error and re-enables submit", async () => {
   ).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Submit" })).toBeEnabled();
   expect(push).not.toHaveBeenCalled();
+});
+
+test("shows the saved language and draft after hydrating server-rendered HTML", async () => {
+  const twoLanguages: Language[] = [
+    { id: "go", display_name: "Go", memory_limit_mb: 512, timeout_seconds: 30 },
+    { id: "javascript", display_name: "JavaScript", memory_limit_mb: 256, timeout_seconds: 10 },
+  ];
+  const form = <SubmitForm problem={problem} languages={twoLanguages} />;
+  // The server has no sessionStorage, so it renders the defaults.
+  const serverHtml = renderToString(form);
+
+  sessionStorage.setItem("codearena:language", "javascript");
+  sessionStorage.setItem("codearena:draft:problem-1", "console.log(1)");
+  const container = document.createElement("div");
+  container.innerHTML = serverHtml;
+  document.body.appendChild(container);
+  await act(async () => {
+    hydrateRoot(container, form, { onRecoverableError: () => {} });
+  });
+
+  expect(screen.getByRole("combobox")).toHaveValue("javascript");
+  expect(screen.getByLabelText("code")).toHaveValue("console.log(1)");
+
+  vi.mocked(createSubmission).mockResolvedValue({ submission_id: "sub-2" });
+  await userEvent.setup().click(screen.getByRole("button", { name: "Submit" }));
+  expect(createSubmission).toHaveBeenCalledWith({
+    problem_id: "problem-1",
+    language_id: "javascript",
+    source_code: "console.log(1)",
+  });
+  container.remove();
+});
+
+test("keeps working with the latest values when sessionStorage cannot store them", async () => {
+  const user = userEvent.setup();
+  // A full or disabled storage: every write throws.
+  const setItem = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+    throw new DOMException("quota exceeded", "QuotaExceededError");
+  });
+  vi.mocked(createSubmission).mockResolvedValue({ submission_id: "sub-3" });
+  const otherProblem = { ...problem, id: "problem-quota" };
+
+  render(<SubmitForm problem={otherProblem} languages={languages} />);
+  await user.type(screen.getByLabelText("code"), "print(2)");
+  await user.click(screen.getByRole("button", { name: "Submit" }));
+
+  expect(setItem).toHaveBeenCalled();
+  expect(screen.getByLabelText("code")).toHaveValue("print(2)");
+  expect(createSubmission).toHaveBeenCalledWith({
+    problem_id: "problem-quota",
+    language_id: "python",
+    source_code: "print(2)",
+  });
+  setItem.mockRestore();
 });
