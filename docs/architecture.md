@@ -121,7 +121,7 @@ A compile error, including a compile timeout, marks every test case `compile_err
 | `/problems/[slug]` | The problem statement (Markdown), sample test cases, and a Monaco editor with a language picker and Submit |
 | `/submissions/[id]` | Status and per-test-case results; polls every 1.5 seconds until the submission finishes |
 
-Pages fetch their first data on the server (through `API_INTERNAL_URL` when set); the browser then calls the Go API directly for submits and polling. The editor keeps an unsent draft per problem, and the chosen language, in `sessionStorage`. API calls go through [`lib/api.ts`](../apps/web/lib/api.ts), which turns the error envelope into an `ApiError`.
+Pages fetch their first data on the server (through `API_INTERNAL_URL` when set); the browser then calls the Go API directly for submits and polling. The editor keeps an unsent draft per problem, and the chosen language, in `sessionStorage` ([`lib/session-storage.ts`](../apps/web/lib/session-storage.ts)). The server renders the defaults; the stored values replace them right after hydration, so the server and browser renders match. API calls go through [`lib/api.ts`](../apps/web/lib/api.ts), which turns the error envelope into an `ApiError`.
 
 ## Configuration
 
