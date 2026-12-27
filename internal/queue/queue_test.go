@@ -212,6 +212,52 @@ func TestPublisherDLQRouting(t *testing.T) {
 	}
 }
 
+func TestMainExchangeCannotReachDLQ(t *testing.T) {
+	ctr, url := startRabbitMQ(t)
+	defer func() { _ = ctr.Terminate(context.Background()) }()
+
+	conn, err := amqp.Dial(url)
+	if err != nil {
+		t.Fatalf("failed to dial rabbitmq: %v", err)
+	}
+	defer closeWithErrorCheck(t, conn)
+
+	pub, err := queue.NewPublisher(conn)
+	if err != nil {
+		t.Fatalf("failed to create publisher: %v", err)
+	}
+	defer closeWithErrorCheck(t, pub)
+
+	ch, err := conn.Channel()
+	if err != nil {
+		t.Fatalf("open channel: %v", err)
+	}
+	defer closeWithErrorCheck(t, ch)
+
+	returns := ch.NotifyReturn(make(chan amqp.Return, 1))
+	if err := ch.Confirm(false); err != nil {
+		t.Fatalf("enable confirms: %v", err)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	confirm, err := ch.PublishWithDeferredConfirmWithContext(ctx, queue.ExchangeName, queue.DLQRoutingKey, true, false, amqp.Publishing{Body: []byte("{}")})
+	if err != nil {
+		t.Fatalf("publish: %v", err)
+	}
+	if _, err := confirm.WaitContext(ctx); err != nil {
+		t.Fatalf("wait for confirm: %v", err)
+	}
+
+	// The broker sends a return before the confirm of an unroutable mandatory message.
+	select {
+	case <-returns:
+	default:
+		t.Fatalf("message published to exchange %q with key %q was routed; want it unroutable", queue.ExchangeName, queue.DLQRoutingKey)
+	}
+}
+
 func discardLogger() *slog.Logger {
 	return slog.New(slog.NewTextHandler(io.Discard, nil))
 }

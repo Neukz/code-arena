@@ -20,6 +20,7 @@ Each record explains one significant decision: the situation, what was chosen, w
 | [0012](0012-no-cascade-from-problems.md) | Problems do not cascade to submissions | Accepted |
 | [0013](0013-memory-via-busybox-time.md) | Measure memory with BusyBox `time` | Accepted |
 | [0014](0014-mark-failed-on-dead-letter.md) | Mark a submission failed only when its job is dead-lettered | Accepted |
+| [0015](0015-dedicated-dead-letter-exchange.md) | Dead-letter through a dedicated exchange | Accepted |
 
 ## Template
 

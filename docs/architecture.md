@@ -62,7 +62,7 @@ Deleting a problem deletes its test cases, and deleting a submission deletes its
 
 ## Job queue
 
-Topology ([`internal/queue/topology.go`](../internal/queue/topology.go)): a direct exchange `jobs` with two durable queues, `jobs` (routing key `jobs`) and `jobs.dlq` (routing key `jobs.dlq`). The `jobs` queue dead-letters back to the same exchange with routing key `jobs.dlq`. The message is `models.SubmissionJob`.
+Topology ([`internal/queue/topology.go`](../internal/queue/topology.go)): a direct exchange `jobs` with the durable queue `jobs` (routing key `jobs`), and a direct dead-letter exchange `jobs.dlx` with the durable queue `jobs.dlq` (routing key `jobs.dlq`). The `jobs` queue dead-letters to `jobs.dlx` with routing key `jobs.dlq`, so nothing published to `jobs` can reach the DLQ directly ([ADR 0015](adr/0015-dedicated-dead-letter-exchange.md)). The message is `models.SubmissionJob`.
 
 ```mermaid
 flowchart LR
@@ -73,8 +73,8 @@ flowchart LR
     w -->|transient, retries left: republish with x-retry-count + 1, then ack| ex
     w -->|permanent, retries used up, or malformed body: nack, no requeue| q
     w -->|republish failed: nack, requeue| q
-    q -->|dead-letter, key jobs.dlq| ex
-    ex -->|key jobs.dlq| dlq[queue jobs.dlq]
+    q -->|dead-letter, key jobs.dlq| dlx{{exchange jobs.dlx}}
+    dlx -->|key jobs.dlq| dlq[queue jobs.dlq]
 ```
 
 A retry is a republish of a copy plus an ack of the original, not a requeue: the copy carries the retry count and goes to the back of the queue. The original is requeued (`nack` with requeue) only if that republish fails. "Up to 3 retries" means up to 4 attempts in all. The republish is not confirmed by the broker yet, so a retry can be lost ([roadmap](roadmap.md#confirm-retry-republishes)).

@@ -27,7 +27,7 @@ To retry a job, the worker publishes a copy with `x-retry-count + 1` and then ac
 
 Behaviour change to accept: retries become at-least-once instead of at-most-once. When the worker cannot tell whether the copy was stored (a confirmation times out, or the ack of the original is lost), both copies survive and the job can run twice, possibly on two workers at once, with more attempts than the retry limit. Results stay correct (upserts, a single `completed` transition) but the sandbox work is wasted. Claiming the submission atomically before running it would prevent parallel duplicates, but a status check alone cannot do it: a retry finds the row already `running` (see [ADR 0014](adr/0014-mark-failed-on-dead-letter.md)), so the claim needs its own column, such as the claiming attempt's id or a lease expiry (schema change, **ask first**).
 
-Alternative to weigh: quorum queues with a `delivery-limit` count redeliveries in the broker and dead-letter after the limit, so the worker could `nack` with requeue instead of republishing, and the custom retry header goes away. They also support at-least-once dead-lettering, which classic queues do not. This changes the topology, so decide it together with [Dedicated dead-letter exchange](#dedicated-dead-letter-exchange).
+Alternative to weigh: quorum queues with a `delivery-limit` count redeliveries in the broker and dead-letter after the limit, so the worker could `nack` with requeue instead of republishing, and the custom retry header goes away. They also support at-least-once dead-lettering, which classic queues do not. Switching means recreating the `jobs` and `jobs.dlq` queues on existing brokers, since a queue's type cannot change in place.
 
 **Verify:** `go test ./internal/queue/...`
 **Files:** `internal/queue/consumer.go`, `internal/queue/queue_test.go`
@@ -43,19 +43,6 @@ Every submission costs a sandbox container, so `POST /api/v1/submissions` needs 
 
 **Verify:** `go test ./internal/api/... -run RateLimit`
 **Files:** `internal/api/middleware.go`, `internal/api/routes.go`, `internal/api/handlers_test.go`, `internal/config/config.go`, `.env.example`
-
-### Dedicated dead-letter exchange
-
-Today the `jobs` queue dead-letters back into the main `jobs` exchange with routing key `jobs.dlq` (see [architecture](architecture.md#job-queue)). It works, but anything that can publish to `jobs` can also put messages straight into the DLQ, and the dead-letter route is mixed into the main exchange's bindings. Route dead letters through their own exchange, `jobs.dlx`, bound only to `jobs.dlq`.
-
-Trade-offs: one more exchange, and RabbitMQ does not allow changing a queue's arguments in place (declaring `jobs` with a different `x-dead-letter-exchange` fails with `PRECONDITION_FAILED`). Either recreate the queue on a drained broker, or set the dead-letter exchange through a RabbitMQ policy instead of queue arguments, which RabbitMQ recommends because policies can change without redeclaring.
-
-- [ ] Dead-lettered messages reach `jobs.dlq` through `jobs.dlx`; publishing to `jobs` with routing key `jobs.dlq` no longer reaches the DLQ.
-- [ ] Upgrading an existing broker is documented and tested (policy, or drain and recreate).
-- [ ] The DLQ routing test passes against the new topology.
-
-**Verify:** `go test ./internal/queue/...`
-**Files:** `internal/queue/topology.go`, `internal/queue/queue_test.go`, `docs/architecture.md`, a new ADR
 
 ## CI and delivery
 
