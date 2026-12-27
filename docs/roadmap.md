@@ -4,48 +4,6 @@ Open work, highest priority first. Each item says what done means. When a change
 
 ## Next
 
-### End-to-end tests
-
-A standard end-to-end suite for the whole stack: every user journey in a real browser, and every public endpoint over HTTP, against a running deployment. Lower-level tests prove each part works; this suite proves the deployed parts work together (configuration, images, seed data, CORS, the Docker socket). Written with Playwright (a new dependency, **ask first**) in `apps/web/e2e/`, as three projects:
-
-- `api`: HTTP requests through Playwright's `request` fixture, no browser, typed with the generated [`apps/web/types/api.ts`](../apps/web/types/api.ts), so a contract change breaks the tests at compile time.
-- `chromium`: every browser journey.
-- `firefox` and `webkit`: the core submit journey, for cross-browser coverage.
-
-Tests tagged `@smoke` (in `api`) check the critical path after any deploy: one `accepted` and one `wrong_answer` submission per language.
-
-**API (`api`):**
-
-- [ ] Health: `/healthz` and `/readyz` return `200` on a healthy stack.
-- [ ] Catalog: the problem list, problem detail (sample cases only) and language list match the seed data; an unknown slug returns `404` with the error envelope.
-- [ ] Verdicts: every verdict (`accepted`, `wrong_answer`, `runtime_error`, `time_limit_exceeded`, `memory_limit_exceeded`, `compile_error`) is reached in every language that can produce it (`compile_error` in Go), through the real queue, worker and executor images, with time and memory reported where measured.
-- [ ] Lifecycle: a submission moves `pending` → `running` → `completed`, and polling sees only valid transitions.
-- [ ] Hidden test cases: their input, expected output and actual output are absent from every response.
-- [ ] Validation: a missing or unknown problem or language, empty or too-long source code, and a malformed or unknown submission id return `400` or `404` with the error envelope, and create nothing.
-- [ ] CORS: the web origin is allowed, another origin is not.
-- [ ] Sandbox in the deployed stack: a submission that opens a network connection or writes outside `/sandbox` and `/tmp` fails rather than succeeding, so the deployed worker's configuration keeps the controls.
-- [ ] Concurrency: a burst of submissions (e.g. 10) all reach `completed` with correct verdicts and no duplicate results.
-
-**Browser (`chromium`, core journey also in `firefox` and `webkit`):**
-
-- [ ] Core journey: open the problem list, open a problem, see its description and sample cases, choose a language, write a solution in the editor, submit, land on the status page, and watch it reach `accepted` with per-case results.
-- [ ] Every verdict renders with its label and per-case details; hidden cases show no output.
-- [ ] Editor: switching language changes the editor mode, and a draft survives a reload.
-- [ ] Errors: an unknown problem or submission shows the not-found page; a submission the API rejects shows the error message on the form.
-- [ ] Accessibility: each page has no serious or critical axe violations (`@axe-core/playwright`, a new dependency, **ask first**).
-
-**Suite:**
-
-- [ ] Tests are independent and run in parallel: each creates its own submissions and relies only on seed data, never on another test's state.
-- [ ] No fixed sleeps: waits use Playwright's auto-waiting assertions and `expect.poll` with timeouts derived from the language limits.
-- [ ] The API and web base URLs are configurable (defaults `http://localhost:8080` and `http://localhost:3000`), so the same suite runs against Compose or a cluster; `--project=api --grep @smoke` needs only the API and finishes in under a minute.
-- [ ] Failures keep a trace, screenshot and video; CI retries a failed test once and reports it as flaky if the retry passes.
-- [ ] `pnpm test` (Vitest) does not pick them up.
-- [ ] CI runs the suite in its own job against `docker compose up --build`, waiting on the health checks, and uploads the HTML report as an artifact (new CI job, **ask first**).
-
-**Verify:** `docker compose up --build -d && task web:e2e`
-**Files:** `apps/web/e2e/`, `apps/web/playwright.config.ts`, `apps/web/vitest.config.*`, `apps/web/package.json`, `apps/web/Taskfile.yml` (an `e2e` task), `.github/workflows/ci.yml`
-
 ### README as the project's front page
 
 Turn the README into what a visitor reads first.
@@ -101,9 +59,22 @@ Trade-offs: one more exchange, and RabbitMQ does not allow changing a queue's ar
 
 ## CI and delivery
 
+### Format the frontend with Prettier
+
+Go formatting is enforced: `golangci-lint` runs `gofmt` (see [`.golangci.yml`](../.golangci.yml)), so an unformatted Go file fails CI. The frontend has ESLint but no formatter, so its formatting depends on each editor. Add Prettier (a new dependency, **ask first**) as the formatter and keep ESLint for code quality, the same split as `gofmt` and `golangci-lint`. Biome would be faster and could replace both, but it does not cover `eslint-config-next`'s Next.js and React Compiler rules (such as `react-hooks/set-state-in-effect`), so it would replace the formatter only, and Prettier is the standard for that.
+
+- [ ] Prettier is configured in `apps/web` with `eslint-config-prettier`, so ESLint and Prettier never disagree; `prettier-plugin-tailwindcss` sorts Tailwind classes.
+- [ ] One commit reformats every frontend file and nothing else, and is listed in `.git-blame-ignore-revs` so `git blame` skips it.
+- [ ] `pnpm format` writes and `pnpm format:check` checks; `task web:format` and a check in `task ci` run them.
+- [ ] The `web` CI job runs `pnpm format:check` as a step (no new job).
+
+**Verify:** `cd apps/web && pnpm format:check`; an unformatted file fails the `web` job.
+**Files:** `apps/web/package.json`, `apps/web/.prettierrc`, `apps/web/.prettierignore`, `apps/web/eslint.config.mjs`, `apps/web/Taskfile.yml`, `Taskfile.yml`, `.github/workflows/ci.yml`, `.git-blame-ignore-revs`
+**Ask first:** new dependencies; a change to the root `task ci`.
+
 ### CI structure and test coverage
 
-The `go` job runs build, generated-code checks, lint, image builds and tests one after another; `web` and `docker-compose` run beside it.
+The `go` job runs build, generated-code checks, lint, image builds and tests one after another; `web`, `e2e` and `docker-compose` run beside it.
 
 - [ ] Independent checks run as parallel jobs (lint, generated code, Go tests, web checks), so a failure is reported as early as possible. Jobs depend on each other (`needs`) only where one uses the other's output, such as images used by tests.
 - [ ] The separate `docker-compose` validation job is dropped once [images are built in CI](#build-every-image-in-ci), since building the Compose services validates the file.
@@ -111,7 +82,7 @@ The `go` job runs build, generated-code checks, lint, image builds and tests one
 - [ ] Total CI time does not grow.
 - [ ] Jobs run only when their area changed, decided by a first `changes` job (a `git diff --name-only` script, or `dorny/paths-filter`, a third-party action, **ask first**) and job-level `if:` conditions. Workflow-level `paths` filters are not used: a skipped workflow never reports its required checks, so auto-merge would wait forever.
 - [ ] Changes to `.github/workflows/`, `Taskfile.yml` or `cmd/Taskfile.yml`, shared inputs such as `openapi/`, unknown paths, and every push to `main` run all jobs.
-- [ ] A docs-only PR skips the Go, web and image jobs and still merges through auto-merge.
+- [ ] A docs-only PR skips the Go, web, image and e2e jobs and still merges through auto-merge.
 
 **Verify:** a PR's checks page shows the new jobs and both coverage figures.
 **Files:** `.github/workflows/ci.yml`, `apps/web/vitest.config.*`
@@ -204,15 +175,28 @@ Grow the catalog to 10 problems (easy, medium and hard) in a new data migration,
 
 ## Scale and observability
 
+### Worker health endpoints
+
+The worker is the only long-running service without a healthcheck. It exits on fatal errors and is restarted, but it can also hang without exiting (a blocked Docker call, a stalled consumer loop), and `docker compose up --wait` only checks that it is running. Give it a small HTTP server; the metrics item then adds `/metrics` to the same server.
+
+- [ ] `/healthz` is liveness: it checks only that the consumer loop is alive (a heartbeat timestamp updated by the loop and while a job runs), never a dependency, so a broker or database outage does not make an orchestrator restart every worker.
+- [ ] `/readyz` is readiness: connected to RabbitMQ with a consumer registered, and Docker and Postgres reachable.
+- [ ] The listen port is configurable (`WORKER_HEALTH_PORT`) and documented in [`.env.example`](../.env.example); it is not published to the host.
+- [ ] `docker-compose.yml` gives the worker a healthcheck on `/readyz`, so `--wait` covers it.
+
+**Verify:** `go test ./internal/worker/... ./cmd/worker/...`; `docker compose up --build -d --wait` reports the worker healthy.
+**Files:** `cmd/worker/main.go`, `internal/worker/health.go`, `internal/config/config.go`, `.env.example`, `docker-compose.yml`, `docs/architecture.md`
+
 ### Metrics and scaling notes
 
 Expose Prometheus metrics and document how the system scales.
 
-- [ ] `/metrics` on api and worker exposes queue depth, job duration, container failures, per-language throughput, retries, and dead-lettered jobs split into transient and permanent.
+- [ ] `/metrics` on api, and on the worker's health server ([Worker health endpoints](#worker-health-endpoints)), exposes queue depth, job duration, container failures, per-language throughput, retries, and dead-lettered jobs split into transient and permanent.
 - [ ] `docs/scaling.md` explains workers as competing consumers and autoscaling on queue depth.
 
 **Verify:** `curl localhost:8080/metrics`
 **Files:** `internal/api/metrics.go`, `internal/worker/metrics.go`, `docs/scaling.md`
+**Depends on:** [Worker health endpoints](#worker-health-endpoints)
 
 ### Concurrent jobs inside one worker
 
@@ -246,11 +230,12 @@ Kustomize manifests that run everything on a local `kind` cluster: Deployments a
 - [ ] One command brings the stack up on a fresh cluster; the migration Job completes before api and worker are ready.
 - [ ] The end-to-end smoke tests pass against the cluster with more than one worker.
 - [ ] No Docker socket is mounted anywhere in the cluster.
+- [ ] Probes follow the split Compose cannot express: readiness may check dependencies, liveness never does. The API's readiness is `/readyz` and liveness `/healthz`; web uses `/healthz` for both; the worker uses its `/readyz` and `/healthz`; RabbitMQ's readiness is `rabbitmq-diagnostics check_port_connectivity` and liveness `ping`; Postgres's readiness is `pg_isready`. The migration Job has no probes.
 - [ ] `task ci` still passes without a cluster.
 
 **Verify:** the Taskfile target, then `pnpm exec playwright test --project=api --grep @smoke` against the cluster.
 **Files:** `deploy/k8s/`, `Taskfile.yml`, `README.md`
-**Depends on:** [Kubernetes sandbox backend](#kubernetes-sandbox-backend), [End-to-end tests](#end-to-end-tests)
+**Depends on:** [Kubernetes sandbox backend](#kubernetes-sandbox-backend), [Worker health endpoints](#worker-health-endpoints)
 
 ### Autoscale workers on queue depth with KEDA
 
@@ -275,6 +260,17 @@ Push status changes to the status page instead of polling (see [ADR 0007](adr/00
 
 **Verify:** manual check plus a test of the event stream handler.
 **Files:** `internal/api/`, `internal/worker/`, `apps/web/components/submission-status.tsx`
+
+### Serve the Monaco editor from the app
+
+`@monaco-editor/react` loads Monaco from the jsDelivr CDN at runtime, because the app never configures a local copy. The editor therefore depends on a third-party service for every user, and so do the end-to-end editor tests. Bundle `monaco-editor` (a new dependency, **ask first**) and point the loader at it with `loader.config({ monaco })`.
+
+- [ ] The problem page loads the editor with no request to a CDN.
+- [ ] Language modes still switch, and the editor still renders only in the browser.
+- [ ] The production build's size increase is measured and acceptable; workers are loaded on demand.
+
+**Verify:** the browser's network panel shows no CDN request; `task web:e2e -- --project=chromium`
+**Files:** `apps/web/components/code-editor.tsx`, `apps/web/package.json`, `apps/web/next.config.ts`
 
 ### Mark test cases that never ran
 
