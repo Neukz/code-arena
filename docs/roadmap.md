@@ -2,18 +2,6 @@
 
 Open work, highest priority first. Each item says what done means. When a change finishes an item, the same PR removes it from this file; new ideas are added here in priority order. Items marked **ask first** touch something that needs agreement before work starts (see [`AGENTS.md`](../AGENTS.md)).
 
-## Next
-
-### README as the project's front page
-
-Turn the README into what a visitor reads first.
-
-- [ ] It covers what the project is, the quickstart (`docker compose up --build`, under 5 minutes), a short architecture summary linking [architecture](architecture.md), tech choices linking the [ADRs](adr/README.md), known limitations linking [security](security.md#residual-risks), and what would change at scale.
-- [ ] Badges show the CI status, the Go version and the main framework versions (e.g. Next.js), and test coverage once it is published ([CI structure and test coverage](#ci-structure-and-test-coverage)). Version badges are read from [`go.mod`](../go.mod) and [`package.json`](../apps/web/package.json) by shields.io, so they never need hand edits.
-
-**Verify:** read it on GitHub; every badge and link resolves.
-**Files:** `README.md`
-
 ## Correctness and security
 
 ### Rate limiting on submissions
@@ -67,6 +55,7 @@ The `go` job runs build, generated-code checks, lint, image builds and tests one
 - [ ] Independent checks run as parallel jobs (lint, generated code, Go tests, web checks), so a failure is reported as early as possible. Jobs depend on each other (`needs`) only where one uses the other's output, such as images used by tests.
 - [ ] The separate `docker-compose` validation job is dropped once [images are built in CI](#build-every-image-in-ci), since building the Compose services validates the file.
 - [ ] Go coverage (`go test -coverprofile`, with `-coverpkg=./...` so integration tests count) and frontend coverage (Vitest with v8) are reported separately per component. Go statement coverage and JavaScript line coverage measure different things, so a single combined figure would mislead. A coverage service with per-component flags (e.g. Codecov, an external service, **ask first**) shows both, or the job summary does.
+- [ ] Once coverage is published, the README shows it as a badge next to the CI and version badges.
 - [ ] Total CI time does not grow.
 - [ ] Jobs run only when their area changed, decided by a first `changes` job (a `git diff --name-only` script, or `dorny/paths-filter`, a third-party action, **ask first**) and job-level `if:` conditions. Workflow-level `paths` filters are not used: a skipped workflow never reports its required checks, so auto-merge would wait forever.
 - [ ] Changes to `.github/workflows/`, `Taskfile.yml` or `cmd/Taskfile.yml`, shared inputs such as `openapi/`, unknown paths, and every push to `main` run all jobs.
