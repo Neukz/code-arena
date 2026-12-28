@@ -8,6 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -39,6 +40,7 @@ type stubRepository struct {
 	failed             *db.MarkSubmissionFailedParams
 	markFailedErr      error
 	getSubmissionCalls int
+	heartbeats         atomic.Int32
 }
 
 func (s *stubRepository) GetSubmissionByID(ctx context.Context, id pgtype.UUID) (db.Submission, error) {
@@ -51,6 +53,11 @@ func (s *stubRepository) GetSubmissionByID(ctx context.Context, id pgtype.UUID) 
 
 func (s *stubRepository) MarkSubmissionRunning(ctx context.Context, id pgtype.UUID) error {
 	s.markRunningID = id
+	return nil
+}
+
+func (s *stubRepository) RefreshSubmissionHeartbeat(ctx context.Context, id pgtype.UUID) error {
+	s.heartbeats.Add(1)
 	return nil
 }
 
@@ -96,9 +103,11 @@ func (s *stubRepository) MarkSubmissionFailed(ctx context.Context, arg db.MarkSu
 type stubRunner struct {
 	results []sandbox.TestResult
 	err     error
+	delay   time.Duration
 }
 
 func (s *stubRunner) Run(ctx context.Context, req sandbox.RunRequest) ([]sandbox.TestResult, error) {
+	time.Sleep(s.delay)
 	return s.results, s.err
 }
 
@@ -427,6 +436,60 @@ func TestProcess_AlreadyCompleted(t *testing.T) {
 	}
 	if len(repo.results) > 0 {
 		t.Errorf("expected no results, got %d", len(repo.results))
+	}
+}
+
+func TestProcess_SkipsFailedSubmission(t *testing.T) {
+	repo := &stubRepository{
+		submission: db.Submission{Status: db.SubmissionStatusFailed},
+	}
+	runner := &stubRunner{err: errors.New("should not run")}
+
+	p := worker.NewProcessor(repo, runner, discardLogger())
+	if err := p.Process(context.Background(), models.SubmissionJob{
+		SubmissionID: "a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a63",
+		ProblemID:    "a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a64",
+		LanguageID:   "python",
+	}); err != nil {
+		t.Fatalf("Process failed: %v", err)
+	}
+
+	if repo.markRunningID.Valid {
+		t.Error("expected MarkSubmissionRunning not to be called")
+	}
+	if repo.completed != nil {
+		t.Error("expected MarkSubmissionCompleted not to be called")
+	}
+}
+
+func TestProcess_RefreshesHeartbeatWhileRunning(t *testing.T) {
+	repo := &stubRepository{
+		submission: db.Submission{Status: db.SubmissionStatusPending},
+		language:   db.Language{ID: "python", RunCmd: "python3 /sandbox/main.py", TimeoutSeconds: 10},
+		testCases:  []db.TestCase{{ID: testUUID(1), Input: "a", ExpectedOutput: "a"}},
+	}
+	runner := &stubRunner{
+		results: []sandbox.TestResult{{Stdout: "a"}},
+		delay:   100 * time.Millisecond,
+	}
+
+	p := worker.NewProcessor(repo, runner, discardLogger())
+	worker.SetHeartbeatInterval(p, 10*time.Millisecond)
+	if err := p.Process(context.Background(), models.SubmissionJob{
+		SubmissionID: "a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a65",
+		ProblemID:    "a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a66",
+		LanguageID:   "python",
+	}); err != nil {
+		t.Fatalf("Process failed: %v", err)
+	}
+
+	during := repo.heartbeats.Load()
+	if during < 3 {
+		t.Errorf("heartbeat refreshed %d times during a 100ms run with a 10ms interval, want at least 3", during)
+	}
+	time.Sleep(50 * time.Millisecond)
+	if after := repo.heartbeats.Load(); after != during {
+		t.Errorf("heartbeat refreshed %d more times after Process returned, want 0", after-during)
 	}
 }
 

@@ -42,7 +42,7 @@ sequenceDiagram
     end
 ```
 
-A submission's `status` moves `pending → running → completed`, or to `failed` when the job cannot be judged (an infrastructure error, or the queue publish failed). `overall_verdict` is set only on `completed`. A submission stays `running` while its job is retried; see [Job queue](#job-queue).
+A submission's `status` moves `pending → running → completed`, or to `failed` when the job cannot be judged (an infrastructure error, the queue publish failed, or the worker running it stopped). `completed` and `failed` are final: no later write changes them. `overall_verdict` is set only on `completed`. A submission stays `running` while its job is retried; see [Job queue](#job-queue).
 
 ## Data model
 
@@ -53,7 +53,7 @@ Defined in [`sql/schema/001_init.sql`](../sql/schema/001_init.sql); languages an
 | `languages` | Executor image, optional compile command, run command, CPU cores, memory limit (MB), timeout (s) |
 | `problems` | Slug, title, Markdown description, difficulty (`easy`, `medium`, `hard`) |
 | `test_cases` | Input and expected output per problem; `is_hidden` cases never expose input or output through the API |
-| `submissions` | Source, language, `status`, `overall_verdict`, `error_message` |
+| `submissions` | Source, language, `status`, `overall_verdict`, `error_message`, `heartbeat_at` (refreshed by the worker while it runs the job) |
 | `submission_results` | One row per (submission, test case): verdict, stdout, stderr, time (ms), peak memory (MB) |
 
 Verdicts: `accepted`, `wrong_answer`, `runtime_error`, `time_limit_exceeded`, `memory_limit_exceeded`, `compile_error`, `internal_error`.
@@ -85,8 +85,9 @@ A retry is a requeue: the worker rejects the message with requeue, and the broke
   - Transient error (database, Docker): the message is rejected with requeue, up to 3 retries, then dead-lettered. The submission stays `running` during retries.
   - Permanent error (`queue.Permanent`, e.g. a language with no run command, a result-count mismatch, a recovered panic): dead-lettered at once, without retries.
 - **Dead-lettering:** just before a job goes to the DLQ, the consumer's dead-letter callback (`RecordDeadLetter` in [`internal/worker/processor.go`](../internal/worker/processor.go)) marks its submission `failed` with the job's last error ([ADR 0014](adr/0014-mark-failed-on-dead-letter.md)). If that write fails, the error is logged and the job is dead-lettered anyway. A malformed message has no submission to mark.
-- **Idempotency:** a redelivered job for an already `completed` submission is skipped; results are upserted per (submission, test case).
-- **Known gaps:** the submission stays `pending` or `running` while its job sits in the DLQ if the database is unavailable when the job is dead-lettered, or if the broker dead-lettered it after worker crashes, since the callback never runs then ([roadmap](roadmap.md#fail-stuck-submissions)).
+- **Idempotency:** a redelivered job for an already `completed` or `failed` submission is skipped; results are upserted per (submission, test case).
+- **Stuck submissions:** while a worker runs a job, it refreshes the submission's `heartbeat_at` every 10 seconds. Every worker also runs a sweep, at start and every 30 seconds, that marks `failed` each `running` submission whose heartbeat is more than a minute old, since no worker is working on it any more ([ADR 0017](adr/0017-heartbeat-sweep-for-stuck-submissions.md)). This covers a job the broker dead-lettered after worker crashes (the callback never runs then), a dead-letter callback that could not write because the database was down, and a job removed from the queue by hand. The sweep is one idempotent `UPDATE`, so several workers running it at once do no harm.
+- **Known gaps:** a worker that hangs without exiting keeps refreshing the heartbeat, so its submission stays `running` until the worker is restarted ([roadmap](roadmap.md#worker-health-endpoints)). A job lost before any worker marked it `running` leaves its submission `pending`; the sweep does not touch `pending` rows, whose age includes time waiting in the queue.
 
 ## Sandbox
 
