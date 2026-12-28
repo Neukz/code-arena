@@ -16,18 +16,6 @@ Turn the README into what a visitor reads first.
 
 ## Correctness and security
 
-### Fail stuck submissions
-
-A submission can stay `pending` or `running` for good: its job was dead-lettered by the broker after worker crashes, so the dead-letter callback never ran; the database was down when the callback tried to mark it `failed`; or its job was removed from the queue or DLQ by hand (see [architecture](architecture.md#job-queue)). The status page then polls forever. A periodic sweep marks such submissions `failed`.
-
-- [ ] Submissions still `pending` or `running` after a threshold, measured from `updated_at`, are marked `failed` with an error message saying the job did not finish. The threshold is longer than any job can take with all its retries (the per-test timeout times the number of test cases, plus container overhead, times 4 attempts) and is configurable, with the default documented in [`.env.example`](../.env.example).
-- [ ] The sweep is one idempotent `UPDATE ... WHERE status IN ('pending', 'running') AND updated_at < now() - threshold`, so several workers running it at once do no harm.
-- [ ] It runs in the worker on a fixed interval and stops with graceful shutdown.
-- [ ] A job that finishes after its submission was swept is handled on purpose, with a test. Today the completion update skips only `completed` rows, so a late result replaces a swept `failed`: either keep that (the real result wins) or make `failed` final too.
-
-**Verify:** `go test ./internal/worker/... ./internal/db/...`
-**Files:** `sql/queries/submissions.sql`, `internal/db/`, `internal/worker/sweeper.go`, `cmd/worker/main.go`, `internal/config/config.go`, `.env.example`, `docs/architecture.md`
-
 ### Rate limiting on submissions
 
 Every submission costs a sandbox container, so `POST /api/v1/submissions` needs abuse protection: a per-IP token bucket on that route only (e.g. `golang.org/x/time/rate`, a new dependency, **ask first**).
@@ -52,7 +40,7 @@ Two ways to build it; weigh them first:
 - [ ] Retries wait with a growing, jittered delay; the delays are constants next to `queue.MaxRetries`.
 - [ ] A job still gets at most `queue.MaxRetries` retries, and a job that keeps crashing workers still reaches the DLQ.
 - [ ] Graceful shutdown does not wait out a pending delay.
-- [ ] The [stuck-submission sweep](#fail-stuck-submissions) threshold covers the added delays.
+- [ ] A job waiting for a delayed retry is not failed by the stuck-submission sweep ([architecture](architecture.md#job-queue)): its heartbeat is kept fresh during the wait, or the sweep's staleness limit exceeds the longest delay.
 
 **Verify:** `go test ./internal/queue/...` with a test that a retry arrives no earlier than its delay.
 **Files:** `internal/queue/consumer.go`, `internal/queue/topology.go`, `internal/queue/queue_test.go`, `docs/architecture.md`, a new ADR
@@ -177,7 +165,7 @@ Grow the catalog to 10 problems (easy, medium and hard) in a new data migration,
 
 ### Worker health endpoints
 
-The worker is the only long-running service without a healthcheck. It exits on fatal errors and is restarted, but it can also hang without exiting (a blocked Docker call, a stalled consumer loop), and `docker compose up --wait` only checks that it is running. Give it a small HTTP server; the metrics item then adds `/metrics` to the same server.
+The worker is the only long-running service without a healthcheck. It exits on fatal errors and is restarted, but it can also hang without exiting (a blocked Docker call, a stalled consumer loop), and `docker compose up --wait` only checks that it is running. A hung worker also keeps refreshing its submission's heartbeat, so the stuck-submission sweep cannot catch it until the worker is restarted. Give it a small HTTP server; the metrics item then adds `/metrics` to the same server.
 
 - [ ] `/healthz` is liveness: it checks only that the consumer loop is alive (a heartbeat timestamp updated by the loop and while a job runs), never a dependency, so a broker or database outage does not make an orchestrator restart every worker.
 - [ ] `/readyz` is readiness: connected to RabbitMQ with a consumer registered, and Docker and Postgres reachable.

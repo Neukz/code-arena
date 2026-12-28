@@ -177,6 +177,7 @@ type Submission struct {
 	CreatedAt      pgtype.Timestamptz
 	UpdatedAt      pgtype.Timestamptz
 	CompletedAt    pgtype.Timestamptz
+	HeartbeatAt    pgtype.Timestamptz
 }
 
 type SubmissionResult struct {

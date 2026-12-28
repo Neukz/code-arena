@@ -14,7 +14,7 @@ import (
 const createSubmission = `-- name: CreateSubmission :one
 INSERT INTO submissions (problem_id, language_id, source_code)
 VALUES ($1, $2, $3)
-RETURNING id, problem_id, language_id, source_code, status, overall_verdict, error_message, created_at, updated_at, completed_at
+RETURNING id, problem_id, language_id, source_code, status, overall_verdict, error_message, created_at, updated_at, completed_at, heartbeat_at
 `
 
 type CreateSubmissionParams struct {
@@ -37,12 +37,46 @@ func (q *Queries) CreateSubmission(ctx context.Context, arg CreateSubmissionPara
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.CompletedAt,
+		&i.HeartbeatAt,
 	)
 	return i, err
 }
 
+const failStaleSubmissions = `-- name: FailStaleSubmissions :many
+UPDATE submissions
+SET status = 'failed', error_message = $1, completed_at = now(), updated_at = now()
+WHERE status = 'running'
+  AND heartbeat_at < now() - $2::interval
+RETURNING id
+`
+
+type FailStaleSubmissionsParams struct {
+	ErrorMessage pgtype.Text
+	StaleAfter   pgtype.Interval
+}
+
+func (q *Queries) FailStaleSubmissions(ctx context.Context, arg FailStaleSubmissionsParams) ([]pgtype.UUID, error) {
+	rows, err := q.db.Query(ctx, failStaleSubmissions, arg.ErrorMessage, arg.StaleAfter)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []pgtype.UUID
+	for rows.Next() {
+		var id pgtype.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const getSubmissionByID = `-- name: GetSubmissionByID :one
-SELECT id, problem_id, language_id, source_code, status, overall_verdict, error_message, created_at, updated_at, completed_at FROM submissions
+SELECT id, problem_id, language_id, source_code, status, overall_verdict, error_message, created_at, updated_at, completed_at, heartbeat_at FROM submissions
 WHERE id = $1
 `
 
@@ -60,6 +94,7 @@ func (q *Queries) GetSubmissionByID(ctx context.Context, id pgtype.UUID) (Submis
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.CompletedAt,
+		&i.HeartbeatAt,
 	)
 	return i, err
 }
@@ -67,7 +102,7 @@ func (q *Queries) GetSubmissionByID(ctx context.Context, id pgtype.UUID) (Submis
 const markSubmissionCompleted = `-- name: MarkSubmissionCompleted :exec
 UPDATE submissions
 SET status = 'completed', overall_verdict = $2, completed_at = now(), updated_at = now()
-WHERE id = $1 AND status != 'completed'
+WHERE id = $1 AND status = 'running'
 `
 
 type MarkSubmissionCompletedParams struct {
@@ -83,7 +118,7 @@ func (q *Queries) MarkSubmissionCompleted(ctx context.Context, arg MarkSubmissio
 const markSubmissionFailed = `-- name: MarkSubmissionFailed :exec
 UPDATE submissions
 SET status = 'failed', error_message = $2, completed_at = now(), updated_at = now()
-WHERE id = $1 AND status != 'completed'
+WHERE id = $1 AND status IN ('pending', 'running')
 `
 
 type MarkSubmissionFailedParams struct {
@@ -98,7 +133,7 @@ func (q *Queries) MarkSubmissionFailed(ctx context.Context, arg MarkSubmissionFa
 
 const markSubmissionRunning = `-- name: MarkSubmissionRunning :exec
 UPDATE submissions
-SET status = 'running', updated_at = now()
+SET status = 'running', heartbeat_at = now(), updated_at = now()
 WHERE id = $1 AND status = 'pending'
 `
 
@@ -116,4 +151,15 @@ func (q *Queries) Ping(ctx context.Context) (int32, error) {
 	var column_1 int32
 	err := row.Scan(&column_1)
 	return column_1, err
+}
+
+const refreshSubmissionHeartbeat = `-- name: RefreshSubmissionHeartbeat :exec
+UPDATE submissions
+SET heartbeat_at = now()
+WHERE id = $1 AND status = 'running'
+`
+
+func (q *Queries) RefreshSubmissionHeartbeat(ctx context.Context, id pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, refreshSubmissionHeartbeat, id)
+	return err
 }

@@ -357,3 +357,197 @@ func TestSubmissionResults(t *testing.T) {
 		}
 	}
 }
+
+func createSubmission(t *testing.T, queries *db.Queries, problemID pgtype.UUID) db.Submission {
+	t.Helper()
+	sub, err := queries.CreateSubmission(context.Background(), db.CreateSubmissionParams{
+		ProblemID:  problemID,
+		LanguageID: "python",
+		SourceCode: "print(input()[::-1])",
+	})
+	if err != nil {
+		t.Fatalf("CreateSubmission: %v", err)
+	}
+	return sub
+}
+
+func status(t *testing.T, queries *db.Queries, id pgtype.UUID) db.SubmissionStatus {
+	t.Helper()
+	sub, err := queries.GetSubmissionByID(context.Background(), id)
+	if err != nil {
+		t.Fatalf("GetSubmissionByID: %v", err)
+	}
+	return sub.Status
+}
+
+func TestMarkSubmissionRunningStartsHeartbeat(t *testing.T) {
+	queries, cleanup := setup(t)
+	defer cleanup()
+	ctx := context.Background()
+
+	problem, err := queries.GetProblemBySlug(ctx, "reverse-string")
+	if err != nil {
+		t.Fatalf("GetProblemBySlug: %v", err)
+	}
+	sub := createSubmission(t, queries, problem.ID)
+	if sub.HeartbeatAt.Valid {
+		t.Errorf("pending submission has heartbeat_at %v, want none", sub.HeartbeatAt.Time)
+	}
+
+	if err := queries.MarkSubmissionRunning(ctx, sub.ID); err != nil {
+		t.Fatalf("MarkSubmissionRunning: %v", err)
+	}
+	running, err := queries.GetSubmissionByID(ctx, sub.ID)
+	if err != nil {
+		t.Fatalf("GetSubmissionByID: %v", err)
+	}
+	if !running.HeartbeatAt.Valid {
+		t.Fatal("running submission has no heartbeat_at")
+	}
+
+	time.Sleep(10 * time.Millisecond)
+	if err := queries.RefreshSubmissionHeartbeat(ctx, sub.ID); err != nil {
+		t.Fatalf("RefreshSubmissionHeartbeat: %v", err)
+	}
+	refreshed, err := queries.GetSubmissionByID(ctx, sub.ID)
+	if err != nil {
+		t.Fatalf("GetSubmissionByID: %v", err)
+	}
+	if !refreshed.HeartbeatAt.Time.After(running.HeartbeatAt.Time) {
+		t.Errorf("heartbeat_at = %v after refresh, want later than %v", refreshed.HeartbeatAt.Time, running.HeartbeatAt.Time)
+	}
+}
+
+func TestFailStaleSubmissions(t *testing.T) {
+	queries, cleanup := setup(t)
+	defer cleanup()
+	ctx := context.Background()
+
+	problem, err := queries.GetProblemBySlug(ctx, "reverse-string")
+	if err != nil {
+		t.Fatalf("GetProblemBySlug: %v", err)
+	}
+
+	stale := createSubmission(t, queries, problem.ID)
+	if err := queries.MarkSubmissionRunning(ctx, stale.ID); err != nil {
+		t.Fatalf("MarkSubmissionRunning: %v", err)
+	}
+	pending := createSubmission(t, queries, problem.ID)
+	completed := createSubmission(t, queries, problem.ID)
+	if err := queries.MarkSubmissionRunning(ctx, completed.ID); err != nil {
+		t.Fatalf("MarkSubmissionRunning: %v", err)
+	}
+	if err := queries.MarkSubmissionCompleted(ctx, db.MarkSubmissionCompletedParams{
+		ID:             completed.ID,
+		OverallVerdict: db.NullVerdict{Verdict: db.VerdictAccepted, Valid: true},
+	}); err != nil {
+		t.Fatalf("MarkSubmissionCompleted: %v", err)
+	}
+
+	time.Sleep(300 * time.Millisecond)
+	alive := createSubmission(t, queries, problem.ID)
+	if err := queries.MarkSubmissionRunning(ctx, alive.ID); err != nil {
+		t.Fatalf("MarkSubmissionRunning: %v", err)
+	}
+
+	swept, err := queries.FailStaleSubmissions(ctx, db.FailStaleSubmissionsParams{
+		ErrorMessage: pgtype.Text{String: "worker stopped", Valid: true},
+		StaleAfter:   pgtype.Interval{Microseconds: (200 * time.Millisecond).Microseconds(), Valid: true},
+	})
+	if err != nil {
+		t.Fatalf("FailStaleSubmissions: %v", err)
+	}
+	if len(swept) != 1 || swept[0] != stale.ID {
+		t.Fatalf("swept %v, want only %v", swept, stale.ID)
+	}
+
+	got, err := queries.GetSubmissionByID(ctx, stale.ID)
+	if err != nil {
+		t.Fatalf("GetSubmissionByID: %v", err)
+	}
+	if got.Status != db.SubmissionStatusFailed || got.ErrorMessage.String != "worker stopped" || !got.CompletedAt.Valid {
+		t.Errorf("stale submission = status %v, error %q, completed_at valid %v; want failed, %q, valid",
+			got.Status, got.ErrorMessage.String, got.CompletedAt.Valid, "worker stopped")
+	}
+	for name, want := range map[string]struct {
+		id     pgtype.UUID
+		status db.SubmissionStatus
+	}{
+		"pending":   {pending.ID, db.SubmissionStatusPending},
+		"completed": {completed.ID, db.SubmissionStatusCompleted},
+		"alive":     {alive.ID, db.SubmissionStatusRunning},
+	} {
+		if got := status(t, queries, want.id); got != want.status {
+			t.Errorf("%s submission status = %v, want %v", name, got, want.status)
+		}
+	}
+}
+
+func TestFailedSubmissionIsFinal(t *testing.T) {
+	queries, cleanup := setup(t)
+	defer cleanup()
+	ctx := context.Background()
+
+	problem, err := queries.GetProblemBySlug(ctx, "reverse-string")
+	if err != nil {
+		t.Fatalf("GetProblemBySlug: %v", err)
+	}
+	sub := createSubmission(t, queries, problem.ID)
+	if err := queries.MarkSubmissionFailed(ctx, db.MarkSubmissionFailedParams{
+		ID:           sub.ID,
+		ErrorMessage: pgtype.Text{String: "first error", Valid: true},
+	}); err != nil {
+		t.Fatalf("MarkSubmissionFailed: %v", err)
+	}
+
+	// A late result or a second failure must not change a failed submission.
+	if err := queries.MarkSubmissionCompleted(ctx, db.MarkSubmissionCompletedParams{
+		ID:             sub.ID,
+		OverallVerdict: db.NullVerdict{Verdict: db.VerdictAccepted, Valid: true},
+	}); err != nil {
+		t.Fatalf("MarkSubmissionCompleted: %v", err)
+	}
+	if err := queries.MarkSubmissionFailed(ctx, db.MarkSubmissionFailedParams{
+		ID:           sub.ID,
+		ErrorMessage: pgtype.Text{String: "second error", Valid: true},
+	}); err != nil {
+		t.Fatalf("MarkSubmissionFailed: %v", err)
+	}
+	if err := queries.MarkSubmissionRunning(ctx, sub.ID); err != nil {
+		t.Fatalf("MarkSubmissionRunning: %v", err)
+	}
+	if err := queries.RefreshSubmissionHeartbeat(ctx, sub.ID); err != nil {
+		t.Fatalf("RefreshSubmissionHeartbeat: %v", err)
+	}
+
+	got, err := queries.GetSubmissionByID(ctx, sub.ID)
+	if err != nil {
+		t.Fatalf("GetSubmissionByID: %v", err)
+	}
+	if got.Status != db.SubmissionStatusFailed || got.ErrorMessage.String != "first error" || got.OverallVerdict.Valid || got.HeartbeatAt.Valid {
+		t.Errorf("submission = status %v, error %q, verdict valid %v, heartbeat valid %v; want failed, %q, no verdict, no heartbeat",
+			got.Status, got.ErrorMessage.String, got.OverallVerdict.Valid, got.HeartbeatAt.Valid, "first error")
+	}
+}
+
+func TestMarkSubmissionCompletedRequiresRunning(t *testing.T) {
+	queries, cleanup := setup(t)
+	defer cleanup()
+	ctx := context.Background()
+
+	problem, err := queries.GetProblemBySlug(ctx, "reverse-string")
+	if err != nil {
+		t.Fatalf("GetProblemBySlug: %v", err)
+	}
+	sub := createSubmission(t, queries, problem.ID)
+
+	if err := queries.MarkSubmissionCompleted(ctx, db.MarkSubmissionCompletedParams{
+		ID:             sub.ID,
+		OverallVerdict: db.NullVerdict{Verdict: db.VerdictAccepted, Valid: true},
+	}); err != nil {
+		t.Fatalf("MarkSubmissionCompleted: %v", err)
+	}
+	if got := status(t, queries, sub.ID); got != db.SubmissionStatusPending {
+		t.Errorf("status after completing a pending submission = %v, want pending", got)
+	}
+}

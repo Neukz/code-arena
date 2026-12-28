@@ -22,6 +22,7 @@ Each record explains one significant decision: the situation, what was chosen, w
 | [0014](0014-mark-failed-on-dead-letter.md) | Mark a submission failed only when its job is dead-lettered | Accepted |
 | [0015](0015-dedicated-dead-letter-exchange.md) | Dead-letter through a dedicated exchange | Accepted |
 | [0016](0016-quorum-queues-and-broker-counted-retries.md) | Quorum queues with retries counted by the broker | Accepted |
+| [0017](0017-heartbeat-sweep-for-stuck-submissions.md) | Fail stuck submissions by heartbeat | Accepted |
 
 ## Template
 

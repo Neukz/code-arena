@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"math"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Neukz/code-arena/internal/db"
@@ -18,10 +19,15 @@ import (
 
 const defaultPidsLimit = 64
 
+// HeartbeatInterval is how often the worker refreshes a running submission's
+// heartbeat while it holds the submission's job.
+const HeartbeatInterval = 10 * time.Second
+
 // Repository describes the data access operations the worker needs.
 type Repository interface {
 	GetSubmissionByID(ctx context.Context, id pgtype.UUID) (db.Submission, error)
 	MarkSubmissionRunning(ctx context.Context, id pgtype.UUID) error
+	RefreshSubmissionHeartbeat(ctx context.Context, id pgtype.UUID) error
 	GetLanguageByID(ctx context.Context, id string) (db.Language, error)
 	GetProblemByID(ctx context.Context, id pgtype.UUID) (db.Problem, error)
 	GetTestCasesByProblemID(ctx context.Context, problemID pgtype.UUID) ([]db.TestCase, error)
@@ -37,24 +43,27 @@ type SandboxRunner interface {
 
 // Processor orchestrates the submission lifecycle from a queue job.
 type Processor struct {
-	queries Repository
-	runner  SandboxRunner
-	log     *slog.Logger
+	queries           Repository
+	runner            SandboxRunner
+	log               *slog.Logger
+	heartbeatInterval time.Duration
 }
 
 // NewProcessor creates a processor backed by the given repository and runner.
 func NewProcessor(queries Repository, runner SandboxRunner, log *slog.Logger) *Processor {
 	return &Processor{
-		queries: queries,
-		runner:  runner,
-		log:     log,
+		queries:           queries,
+		runner:            runner,
+		log:               log,
+		heartbeatInterval: HeartbeatInterval,
 	}
 }
 
 // Process consumes a submission job, executes the code against all test cases,
 // persists the results, and marks the submission completed. An error leaves the
 // submission running for the consumer to retry; RecordDeadLetter marks it failed.
-// It is idempotent: a redelivered job for an already-completed submission is a no-op.
+// While it runs, it refreshes the submission's heartbeat (see Sweeper).
+// It is idempotent: a redelivered job for a completed or failed submission is a no-op.
 func (p *Processor) Process(ctx context.Context, job models.SubmissionJob) error {
 	submissionID, err := parseUUID(job.SubmissionID)
 	if err != nil {
@@ -69,14 +78,15 @@ func (p *Processor) Process(ctx context.Context, job models.SubmissionJob) error
 	if err != nil {
 		return fmt.Errorf("get submission: %w", err)
 	}
-	if sub.Status == db.SubmissionStatusCompleted {
-		p.log.Info("skipping already completed submission", slog.String("submission_id", job.SubmissionID))
+	if sub.Status == db.SubmissionStatusCompleted || sub.Status == db.SubmissionStatusFailed {
+		p.log.Info("skipping finished submission", slog.String("submission_id", job.SubmissionID), slog.String("status", string(sub.Status)))
 		return nil
 	}
 
 	if err := p.queries.MarkSubmissionRunning(ctx, submissionID); err != nil {
 		return fmt.Errorf("mark running: %w", err)
 	}
+	defer p.keepAlive(ctx, submissionID)()
 
 	lang, err := p.queries.GetLanguageByID(ctx, job.LanguageID)
 	if err != nil {
@@ -137,6 +147,32 @@ func (p *Processor) Process(ctx context.Context, job models.SubmissionJob) error
 
 	p.logProcessed(job.SubmissionID, overall, len(testCases))
 	return nil
+}
+
+// keepAlive refreshes the submission's heartbeat at once and then every
+// heartbeatInterval until the returned stop function is called. A failed refresh
+// is logged; the next tick tries again.
+func (p *Processor) keepAlive(ctx context.Context, submissionID pgtype.UUID) (stop func()) {
+	ctx, cancel := context.WithCancel(ctx)
+	var wg sync.WaitGroup
+	wg.Go(func() {
+		ticker := time.NewTicker(p.heartbeatInterval)
+		defer ticker.Stop()
+		for {
+			if err := p.queries.RefreshSubmissionHeartbeat(ctx, submissionID); err != nil && ctx.Err() == nil {
+				p.log.Warn("failed to refresh submission heartbeat", slog.String("error", err.Error()))
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+			}
+		}
+	})
+	return func() {
+		cancel()
+		wg.Wait()
+	}
 }
 
 func (p *Processor) logProcessed(submissionID string, overall db.Verdict, testCases int) {
