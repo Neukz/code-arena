@@ -36,7 +36,7 @@ flowchart LR
 
 When something breaks, the submission still ends in a final state. A job that hits an infrastructure error is retried up to 3 times by the broker, which counts deliveries itself, so a job that keeps crashing workers is counted too. After the last attempt it goes to a dead-letter queue and the submission is marked `failed`. A submission whose worker disappears is failed by a heartbeat sweep within about 1.5 minutes. Hidden test cases are run but never returned by the API.
 
-The details are in [architecture](docs/architecture.md), and the sandbox controls in [security](docs/security.md#controls).
+The details are in [architecture](docs/architecture.md), and the sandbox controls in the [threat model](docs/threat-model.md#controls).
 
 ## Tech choices
 
@@ -62,7 +62,7 @@ All decisions are listed in the [ADR index](docs/adr/README.md).
 - **Retries are immediate.** An outage longer than a moment uses up a job's retries at once.
 - **A hung worker hides its submission** from the stuck-submission sweep until the worker is restarted.
 
-The full list, with what production would need, is in [security](docs/security.md#residual-risks) and [architecture](docs/architecture.md#job-queue).
+The full list, with what production would need, is in the [threat model](docs/threat-model.md#residual-risks) and [architecture](docs/architecture.md#job-queue).
 
 ## What would change at scale
 
@@ -78,7 +78,7 @@ These are planned in the [roadmap](docs/roadmap.md), in priority order.
 ## Documentation
 
 - [`docs/architecture.md`](docs/architecture.md): how the system works, from submission to verdict
-- [`docs/security.md`](docs/security.md): threat model, sandbox controls and known risks
+- [`docs/threat-model.md`](docs/threat-model.md): what submitted code may attempt, the sandbox controls against it, and the remaining risks
 - [`docs/adr/`](docs/adr/README.md): architecture decision records
 - [`docs/roadmap.md`](docs/roadmap.md): open work in priority order
 - [`AGENTS.md`](AGENTS.md): setup, commands and conventions for contributors and coding agents

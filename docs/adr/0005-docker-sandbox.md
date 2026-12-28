@@ -22,5 +22,5 @@ Run each submission in its own Docker container, created through the Docker Engi
 
 - Works anywhere Docker does, and the controls are testable (`Test_Sandbox_*Security`).
 - Containers share the host kernel; Docker is not a hard boundary against a kernel exploit.
-- The worker holds the Docker socket, which is equivalent to root on the host. See [security](../security.md#residual-risks).
+- The worker holds the Docker socket, which is equivalent to root on the host. See the [threat model](../threat-model.md#residual-risks).
 - A stronger runtime can be added later without changing the worker's logic, since it only sets container options.

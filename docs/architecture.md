@@ -93,7 +93,7 @@ A retry is a requeue: the worker rejects the message with requeue, and the broke
 
 [`internal/sandbox`](../internal/sandbox) runs one container per submission and removes it at the end, whatever the outcome.
 
-1. Create and start the container from the language's image with the limits in [Security](security.md#controls).
+1. Create and start the container from the language's image with the limits in the [threat model](threat-model.md#controls).
 2. Stream the source over an exec's stdin into the `/sandbox` tmpfs (`cat > <path>`). Nothing from the host is mounted, so the worker itself can run in a container.
 3. If the language has a compile command, run it once. A non-zero exit ends the run as a compile error. So does a compile that hits the language timeout: the run ends with "compilation timed out after Ns", and removing the container kills the compiler.
 4. For each test case, exec the run command with the test input on stdin, wrapped in BusyBox `time -v`. A second exec reads its report for peak memory. `time` reports a signal as its bare number, so the runner restores `128 + N` (137 for an out-of-memory kill).
