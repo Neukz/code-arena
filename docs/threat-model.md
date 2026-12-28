@@ -1,8 +1,8 @@
-# Security
+# Threat model
 
 CodeArena runs code written by anyone who can reach the API. This page states what that code must not be able to do, how the sandbox prevents it, and what is still exposed.
 
-## Threat model
+## Attacker and assets
 
 Submitted code is hostile. It may loop forever, exhaust memory or processes, flood output, try to reach the network, write to the filesystem, or try to read data it should not see.
 

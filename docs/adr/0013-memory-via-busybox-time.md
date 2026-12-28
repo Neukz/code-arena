@@ -24,4 +24,4 @@ Wrap each run command in BusyBox `time -v -o /tmp/.codearena-rusage` and read th
 - One extra exec per test case to read the report; after a timeout, that exec also kills the program and waits for the report.
 - Executor images must ship BusyBox `time`, `pgrep` and `pkill`; the Alpine bases do.
 - The figure is the program's peak resident memory, so it can exceed the cgroup limit slightly for a killed program.
-- The report lives inside the submission's container, so the submission can falsify its own figure (see [security](../security.md#residual-risks)).
+- The report lives inside the submission's container, so the submission can falsify its own figure (see the [threat model](../threat-model.md#residual-risks)).

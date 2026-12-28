@@ -2,7 +2,7 @@
 
 Records use [Michael Nygard's format](https://cognitect.com/blog/2011/11/15/documenting-architecture-decisions) (Status, Context, Decision, Consequences) with an Alternatives considered section borrowed from [MADR](https://adr.github.io/madr/). They are numbered in the order the decisions were made, and a record links only to earlier ones, except in the lines that point to a newer record replacing or changing it. When a decision is replaced, the new record supersedes the old one, and the old one's status becomes "Superseded by NNNN". When only part of a decision changes, the new record amends the old one: the old one stays "Accepted" and gains an "Amended by NNNN" line.
 
-Each record explains one significant decision: the situation, what was chosen, what else was considered, and what follows from it. Records are not edited once accepted, apart from typo fixes, the status line and the "Amended by" line.
+Each record explains one significant decision: the situation, what was chosen, what else was considered, and what follows from it. Records are not edited once accepted, apart from typo fixes, link fixes, the status line and the "Amended by" line.
 
 | # | Decision | Status |
 |---|---|---|

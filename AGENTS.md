@@ -2,7 +2,7 @@
 
 Guidance for contributors and coding agents working in this repository.
 
-CodeArena is a sandboxed code execution platform: a Next.js frontend submits code to a Go API, which stores it in Postgres and queues a job on RabbitMQ; a Go worker runs the code in a locked-down Docker container against the test cases and writes the verdicts back. Read [`docs/architecture.md`](docs/architecture.md) for how it works, [`docs/security.md`](docs/security.md) before touching the sandbox, and [`docs/adr/`](docs/adr/README.md) for why things are the way they are.
+CodeArena is a sandboxed code execution platform: a Next.js frontend submits code to a Go API, which stores it in Postgres and queues a job on RabbitMQ; a Go worker runs the code in a locked-down Docker container against the test cases and writes the verdicts back. Read [`docs/architecture.md`](docs/architecture.md) for how it works, [`docs/threat-model.md`](docs/threat-model.md) before touching the sandbox, and [`docs/adr/`](docs/adr/README.md) for why things are the way they are.
 
 ## Setup
 
@@ -84,7 +84,7 @@ cd apps/web && pnpm exec playwright test e2e/api/verdicts.spec.ts --project=api
 - **Lint:** `golangci-lint` with `gosec`. Silence a finding only with a justified `// #nosec Gxxx` comment.
 - **Comments:** short, and only where the code does not explain itself.
 - **API:** JSON fields are snake_case; errors use `{"error":{"code","message"}}`; input is validated before any database write.
-- **Docs:** update [`docs/architecture.md`](docs/architecture.md) or [`docs/security.md`](docs/security.md) in the same PR when behaviour they describe changes. Record significant decisions as a new ADR; never rewrite an accepted one.
+- **Docs:** update [`docs/architecture.md`](docs/architecture.md) or [`docs/threat-model.md`](docs/threat-model.md) in the same PR when behaviour they describe changes. Record significant decisions as a new ADR; never rewrite an accepted one.
 
 ## Work tracking
 
