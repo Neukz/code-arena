@@ -23,6 +23,7 @@ Each record explains one significant decision: the situation, what was chosen, w
 | [0015](0015-dedicated-dead-letter-exchange.md) | Dead-letter through a dedicated exchange | Accepted |
 | [0016](0016-quorum-queues-and-broker-counted-retries.md) | Quorum queues with retries counted by the broker | Accepted |
 | [0017](0017-heartbeat-sweep-for-stuck-submissions.md) | Fail stuck submissions by heartbeat | Accepted |
+| [0018](0018-per-ip-submission-rate-limit.md) | Rate-limit submissions per client IP in the API | Accepted |
 
 ## Template
 
