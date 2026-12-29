@@ -65,7 +65,10 @@ func run() error {
 		}
 	}()
 
-	handler := api.NewHandler(db.New(pool), publisher, log, api.WithCORSAllowedOrigins(cfg.CORSAllowedOrigins))
+	handler := api.NewHandler(db.New(pool), publisher, log,
+		api.WithCORSAllowedOrigins(cfg.CORSAllowedOrigins),
+		api.WithSubmissionRateLimit(cfg.RateLimitPerMinute, cfg.RateLimitBurst),
+	)
 	srv := api.NewServer(":"+cfg.APIPort, handler.Routes())
 
 	listenCtx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

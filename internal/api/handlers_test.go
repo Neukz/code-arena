@@ -445,6 +445,56 @@ func TestCreateSubmission(t *testing.T) {
 	}
 }
 
+func TestCreateSubmission_RateLimitedPerClient(t *testing.T) {
+	uid := mustUUID(uuidBytes())
+	store := &stubStore{
+		problemByID:       db.Problem{ID: uid},
+		languageByID:      db.Language{ID: "python"},
+		createdSubmission: db.Submission{ID: uid, Status: db.SubmissionStatusPending},
+		submissionByID:    db.Submission{ID: uid, Status: db.SubmissionStatusPending},
+	}
+	h := NewHandler(store, &queue.StubPublisher{}, slog.Default(), WithSubmissionRateLimit(1, 1))
+	routes := h.Routes()
+
+	body, _ := json.Marshal(CreateSubmissionRequest{ProblemID: uid.String(), LanguageID: "python", SourceCode: "print(1)"})
+	submit := func(remoteAddr string) *http.Response {
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/submissions", bytes.NewReader(body))
+		req.RemoteAddr = remoteAddr
+		rec := httptest.NewRecorder()
+		routes.ServeHTTP(rec, req)
+		return rec.Result()
+	}
+
+	if resp := submit("192.0.2.1:1000"); resp.StatusCode != http.StatusAccepted {
+		t.Fatalf("first submission status = %d, want 202", resp.StatusCode)
+	}
+
+	// Same client from another port: still the same IP, so it is limited.
+	resp := submit("192.0.2.1:2000")
+	assertError(t, resp, http.StatusTooManyRequests, "rate_limited", "too many submissions; try again in 60 seconds")
+	if got := resp.Header.Get("Retry-After"); got != "60" {
+		t.Errorf("Retry-After = %q, want 60", got)
+	}
+	if store.createSubmissionCalls != 1 {
+		t.Errorf("CreateSubmission called %d times, want 1: a limited request must not reach the database", store.createSubmissionCalls)
+	}
+
+	if resp := submit("192.0.2.2:1000"); resp.StatusCode != http.StatusAccepted {
+		t.Errorf("another client's submission status = %d, want 202", resp.StatusCode)
+	}
+
+	// Only submissions are limited: reading the submission still works for the limited client.
+	for range 3 {
+		req := httptest.NewRequest(http.MethodGet, "/api/v1/submissions/"+uid.String(), nil)
+		req.RemoteAddr = "192.0.2.1:3000"
+		rec := httptest.NewRecorder()
+		routes.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET submission status = %d, want 200", rec.Code)
+		}
+	}
+}
+
 func TestCreateSubmission_CreateSubmissionDBError(t *testing.T) {
 	uid := mustUUID(uuidBytes())
 	store := &stubStore{

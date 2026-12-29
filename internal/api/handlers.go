@@ -30,12 +30,21 @@ func WithCORSAllowedOrigins(origins []string) HandlerOption {
 	}
 }
 
+// WithSubmissionRateLimit limits each client IP to perMinute submissions, with
+// bursts of up to burst. Without it, submissions are not limited.
+func WithSubmissionRateLimit(perMinute, burst int) HandlerOption {
+	return func(h *Handler) {
+		h.submissionLimiter = newRateLimiter(perMinute, burst)
+	}
+}
+
 // Handler holds HTTP handlers and their dependencies.
 type Handler struct {
 	store              Querier
 	publisher          queue.JobPublisher
 	log                *slog.Logger
 	corsAllowedOrigins []string
+	submissionLimiter  *rateLimiter
 }
 
 // NewHandler creates a handler group backed by the given store, publisher, and logger.
@@ -229,6 +238,8 @@ func (h *Handler) listLanguages(w http.ResponseWriter, r *http.Request) {
 // @Param       request body CreateSubmissionRequest true "Submission to grade"
 // @Success     202 {object} CreateSubmissionResponse
 // @Failure     400 {object} ErrorResponse
+// @Failure     429 {object} ErrorResponse
+// @Header      429 {integer} Retry-After "Seconds until the client may submit again"
 // @Failure     500 {object} ErrorResponse
 // @Failure     503 {object} ErrorResponse
 // @Router      /api/v1/submissions [post]

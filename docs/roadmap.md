@@ -4,18 +4,6 @@ Open work, highest priority first. Each item says what done means. When a change
 
 ## Correctness and security
 
-### Rate limiting on submissions
-
-Every submission costs a sandbox container, so `POST /api/v1/submissions` needs abuse protection: a per-IP token bucket on that route only (e.g. `golang.org/x/time/rate`, a new dependency, **ask first**).
-
-- [ ] Over the limit, the API returns `429 Too Many Requests` with the standard error envelope and a `Retry-After` header.
-- [ ] The limit is configurable via `RATE_LIMIT_RPS` and `RATE_LIMIT_BURST`, with defaults documented in [`.env.example`](../.env.example).
-- [ ] Idle per-IP buckets are evicted, so memory stays bounded.
-- [ ] Docs state that the limit is per API instance. With several replicas, limiting moves to the reverse proxy or ingress for per-IP limits, or to a shared store such as Redis once limits depend on the user (after authentication).
-
-**Verify:** `go test ./internal/api/... -run RateLimit`
-**Files:** `internal/api/middleware.go`, `internal/api/routes.go`, `internal/api/handlers_test.go`, `internal/config/config.go`, `.env.example`
-
 ### Delay retries
 
 A failed job is redelivered at once (see [architecture](architecture.md#job-queue)), so an error that lasts longer than a moment, such as a database restart, uses up all its retries within milliseconds and the submission ends `failed`. Wait before each retry, with a delay that grows per attempt (for example 5 s, 20 s, 60 s) plus random jitter, so short glitches are retried quickly, longer outages are still covered, and jobs that failed together do not all retry at the same instant. Changing the retry policy needs agreement (**ask first**).

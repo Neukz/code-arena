@@ -23,7 +23,7 @@ task ci                  # full local CI gate: build, generated-code check, lint
 task build | test | lint
 task check:generated     # fail if sqlc output, the OpenAPI spec or the frontend API types are stale
 task go:images           # build the executor images (needed by sandbox and worker tests)
-task web:e2e             # end-to-end tests against a running stack (docker compose up --build -d)
+task web:e2e             # end-to-end tests against a running stack started with raised rate limits (see Testing)
 task go:run:api          # run the API on the host
 task go:run:worker       # run the worker on the host
 task go:generate:api     # swag: handler annotations -> openapi/swagger.yaml
@@ -51,8 +51,9 @@ cd apps/web && pnpm exec playwright test e2e/api/verdicts.spec.ts --project=api
 - Tests migrate with goose's library from `GOOSE_MIGRATION_DIR` (default [`sql/schema`](sql/schema)); no `goose` binary is needed. `DOCKER_HOST` is auto-detected when unset.
 - The sandbox security tests (`Test_Sandbox_*Security`) run in CI on every PR.
 - Frontend tests use Vitest and Testing Library in [`apps/web/__tests__/`](apps/web/__tests__).
-- End-to-end tests use Playwright in [`apps/web/e2e/`](apps/web/e2e) and run against a running stack: `docker compose up --build -d --wait` (it returns once every service with a healthcheck is healthy and the rest, such as the worker, are running), then `task web:e2e` (pass Playwright flags after `--`, e.g. `task web:e2e -- --project=api --grep @smoke`). The `api` project calls the API over HTTP; `chromium` runs every browser test, and `firefox` and `webkit` run the ones tagged `@core`. `@smoke` tests check the critical path after a deploy. `E2E_API_URL` and `E2E_WEB_URL` point them at another deployment. Install the browsers once with `pnpm exec playwright install --with-deps chromium firefox webkit`. CI runs the whole suite in the `e2e` job; it does not block merging until it is added as a required check, once it has passed reliably on a few PRs.
+- End-to-end tests use Playwright in [`apps/web/e2e/`](apps/web/e2e) and run against a running stack: `RATE_LIMIT_PER_MINUTE=10000 RATE_LIMIT_BURST=1000 docker compose up --build -d --wait` (the suite sends many submissions from one address, more than the default submission rate limit allows; `--wait` returns once every service with a healthcheck is healthy and the rest, such as the worker, are running), then `task web:e2e` (pass Playwright flags after `--`, e.g. `task web:e2e -- --project=api --grep @smoke`). The `api` project calls the API over HTTP; `chromium` runs every browser test, and `firefox` and `webkit` run the ones tagged `@core`. `@smoke` tests check the critical path after a deploy. `E2E_API_URL` and `E2E_WEB_URL` point them at another deployment. Install the browsers once with `pnpm exec playwright install --with-deps chromium firefox webkit`. CI runs the whole suite in the `e2e` job; it does not block merging until it is added as a required check, once it has passed reliably on a few PRs.
 - Test each behaviour at the lowest layer that can show it: logic and edge cases in unit tests (handlers, processor, `lib/`), behaviour against Postgres, RabbitMQ or Docker in integration tests, what a component shows in component tests, and only wiring, configuration and critical journeys end to end, with a few cases per path.
+- Go tests use the external `<pkg>_test` package and test the exported API; they use `package <pkg>` only when they need unexported names. Test-only hooks for external tests go in an `export_test.go` (see [`internal/worker`](internal/worker)).
 - Write tests for new behaviour; write the failing test first when fixing a bug.
 
 ## Code map

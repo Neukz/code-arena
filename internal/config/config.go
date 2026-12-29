@@ -4,6 +4,7 @@ package config
 import (
 	"fmt"
 	"os"
+	"strconv"
 	"strings"
 )
 
@@ -14,6 +15,8 @@ type Config struct {
 	RabbitMQURL        string
 	LogLevel           string
 	CORSAllowedOrigins []string
+	RateLimitPerMinute int
+	RateLimitBurst     int
 }
 
 // Load reads configuration from environment variables.
@@ -47,11 +50,35 @@ func Load() (*Config, error) {
 		}
 	}
 
+	perMinute, err := positiveInt("RATE_LIMIT_PER_MINUTE", 10)
+	if err != nil {
+		return nil, err
+	}
+	burst, err := positiveInt("RATE_LIMIT_BURST", 5)
+	if err != nil {
+		return nil, err
+	}
+
 	return &Config{
 		APIPort:            port,
 		DatabaseURL:        dbURL,
 		RabbitMQURL:        rmqURL,
 		LogLevel:           logLevel,
 		CORSAllowedOrigins: corsOrigins,
+		RateLimitPerMinute: perMinute,
+		RateLimitBurst:     burst,
 	}, nil
+}
+
+// positiveInt reads a positive integer variable, or returns def when it is unset.
+func positiveInt(name string, def int) (int, error) {
+	v := strings.TrimSpace(os.Getenv(name))
+	if v == "" {
+		return def, nil
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil || n <= 0 {
+		return 0, fmt.Errorf("%s must be a positive integer, got %q", name, v)
+	}
+	return n, nil
 }

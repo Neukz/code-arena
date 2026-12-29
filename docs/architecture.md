@@ -79,6 +79,7 @@ flowchart LR
 
 A retry is a requeue: the worker rejects the message with requeue, and the broker redelivers it. The broker counts failed deliveries in the `x-delivery-count` header and dead-letters a message after `queue.MaxRetries` (3) retries, which is the `jobs` queue's delivery limit, so "up to 3 retries" means up to 4 attempts in all. The worker rejects rather than nacks because only a reject counts towards the limit. A worker that dies without acknowledging a job also counts as a failed delivery, so a job that keeps crashing workers still ends up in the DLQ.
 
+- **Admission (API):** each client IP may create `RATE_LIMIT_PER_MINUTE` submissions a minute, with bursts up to `RATE_LIMIT_BURST`; beyond that, `POST /api/v1/submissions` answers `429` with `Retry-After`, before any database write or publish ([ADR 0018](adr/0018-per-ip-submission-rate-limit.md)). IPv6 clients are keyed by their /64 prefix. The buckets live in each API instance: idle ones are dropped once they would have refilled, and at most 100,000 are kept, the least recently used dropped first.
 - **Publishing (API):** publisher confirms. If the publish or its confirm fails, the API marks the submission `failed` and returns `503`, so no row is left in `pending`.
 - **Consuming (worker):** manual ack, prefetch 1, one job at a time.
   - Success, including any verdict: ack.
@@ -135,6 +136,8 @@ All configuration is environment variables; [`.env.example`](../.env.example) do
 | `API_PORT` | api | Default `8080` |
 | `LOG_LEVEL` | api, worker | `debug`, `info` (default), `warn`, `error` |
 | `CORS_ALLOWED_ORIGINS` | api | Comma-separated or `*`; unset allows no origin |
+| `RATE_LIMIT_PER_MINUTE` | api | Submissions per minute per client IP; default `10` |
+| `RATE_LIMIT_BURST` | api | Submissions a client IP may send at once; default `5` |
 | `DOCKER_HOST` | worker | Docker endpoint for sandbox containers |
 | `NEXT_PUBLIC_API_URL` | web | API URL used by the browser; inlined at build time |
 | `API_INTERNAL_URL` | web | Optional server-side API URL (Compose: `http://api:8080`) |

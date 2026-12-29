@@ -56,7 +56,7 @@ All decisions are listed in the [ADR index](docs/adr/README.md).
 ## Known limitations
 
 - **Containers are not a hard boundary.** Sandboxes share the host kernel, and the worker controls Docker through its socket, which is equivalent to root on the host.
-- **No authentication and no rate limiting.** Anyone who can reach the API can submit code, and each submission costs a container.
+- **No authentication, and only a per-IP rate limit.** Anyone who can reach the API can submit code, up to 10 submissions a minute per address by default; each submission costs a container.
 - **Hidden test inputs can leak.** Submitted code reads them on stdin and can encode them in the verdict, time or memory the API returns.
 - **Internal error text is returned** in a failed submission's error message.
 - **Retries are immediate.** An outage longer than a moment uses up a job's retries at once.
@@ -68,7 +68,7 @@ The full list, with what production would need, is in the [threat model](docs/th
 
 - **More workers.** Workers are competing consumers on one queue, so capacity grows by adding them: `docker compose up --scale worker=3` works today. In production they would autoscale on queue depth.
 - **A stronger sandbox.** Sandboxes would run as Kubernetes Pods in a locked-down namespace instead of through the Docker socket, under gVisor or Kata Containers to take the shared kernel out of the attack surface, on nodes that run nothing else.
-- **Admission control.** Rate limits per client at the ingress or in a shared store once there are user accounts, plus authentication.
+- **Admission control.** Rate limits at the ingress, which sees real client addresses, or per user in a shared store once there are user accounts, plus authentication.
 - **Pushed status instead of polling**, through server-sent events, to cut the read load that polling puts on the API and database.
 - **Observability.** Metrics for queue depth, job duration, retries and dead letters, which autoscaling and alerting need.
 - **Delayed retries** with growing, jittered waits, so a short outage does not fail jobs.
