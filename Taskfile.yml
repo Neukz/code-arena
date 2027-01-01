@@ -61,6 +61,7 @@ tasks:
       - task go:test
       - task web:typecheck
       - task web:lint
+      - task web:format:check
       - task web:test
       - task web:build
       - task compose:config
