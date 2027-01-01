@@ -1,5 +1,11 @@
 import { expect, test } from "vitest";
-import { isTerminalStatus, statusClass, statusLabel, verdictClass, verdictLabel } from "@/lib/verdict";
+import {
+  isTerminalStatus,
+  statusClass,
+  statusLabel,
+  verdictClass,
+  verdictLabel,
+} from "@/lib/verdict";
 
 test.each([
   ["pending", false],
@@ -40,7 +46,13 @@ test("unknown values fall back to the raw value and a neutral style", () => {
 test("accepted is green, wrong answer orange, and every other verdict red", () => {
   expect(verdictClass("accepted")).toContain("green");
   expect(verdictClass("wrong_answer")).toContain("orange");
-  for (const v of ["runtime_error", "time_limit_exceeded", "memory_limit_exceeded", "compile_error", "internal_error"]) {
+  for (const v of [
+    "runtime_error",
+    "time_limit_exceeded",
+    "memory_limit_exceeded",
+    "compile_error",
+    "internal_error",
+  ]) {
     expect(verdictClass(v)).toContain("red");
   }
 });

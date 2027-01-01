@@ -14,7 +14,9 @@ test("the status page shows a real wrong answer", async ({ page, request }) => {
 
   // The page polls on its own until the verdict arrives.
   await page.goto(`/submissions/${id}`);
-  await expect(page.getByRole("heading", { name: "Test results" })).toBeVisible({ timeout: 200_000 });
+  await expect(page.getByRole("heading", { name: "Test results" })).toBeVisible(
+    { timeout: 200_000 },
+  );
   await expect(page.getByText("Wrong answer", { exact: true })).toHaveCount(3);
 
   const sample = page.getByRole("listitem").filter({ hasText: "Sample 1" });

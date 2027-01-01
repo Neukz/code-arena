@@ -12,7 +12,8 @@ export function ProblemList({ problems }: { problems: ProblemListItem[] }) {
   const filtered = useMemo(() => {
     const lower = query.trim().toLowerCase();
     return problems.filter((p) => {
-      const matchesDifficulty = difficulty === "all" || p.difficulty === difficulty;
+      const matchesDifficulty =
+        difficulty === "all" || p.difficulty === difficulty;
       const matchesQuery = !lower || p.title.toLowerCase().includes(lower);
       return matchesDifficulty && matchesQuery;
     });
@@ -28,15 +29,17 @@ export function ProblemList({ problems }: { problems: ProblemListItem[] }) {
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Filter by title"
-            className="rounded-md border border-zinc-300 bg-white px-3 py-2 text-sm focus:outline-hidden focus:ring-2 focus:ring-zinc-950 dark:border-zinc-700 dark:bg-zinc-900"
+            className="rounded-md border border-zinc-300 bg-white px-3 py-2 text-sm focus:ring-2 focus:ring-zinc-950 focus:outline-hidden dark:border-zinc-700 dark:bg-zinc-900"
           />
         </label>
         <label className="flex flex-col gap-1 text-sm font-medium">
           Difficulty
           <select
             value={difficulty}
-            onChange={(e) => setDifficulty(e.target.value as Difficulty | "all")}
-            className="rounded-md border border-zinc-300 bg-white px-3 py-2 text-sm focus:outline-hidden focus:ring-2 focus:ring-zinc-950 dark:border-zinc-700 dark:bg-zinc-900"
+            onChange={(e) =>
+              setDifficulty(e.target.value as Difficulty | "all")
+            }
+            className="rounded-md border border-zinc-300 bg-white px-3 py-2 text-sm focus:ring-2 focus:ring-zinc-950 focus:outline-hidden dark:border-zinc-700 dark:bg-zinc-900"
           >
             <option value="all">All</option>
             <option value="easy">Easy</option>
@@ -47,7 +50,9 @@ export function ProblemList({ problems }: { problems: ProblemListItem[] }) {
       </div>
 
       {filtered.length === 0 ? (
-        <p className="text-zinc-600 dark:text-zinc-400">No problems match your filters.</p>
+        <p className="text-zinc-600 dark:text-zinc-400">
+          No problems match your filters.
+        </p>
       ) : (
         <ul className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
           {filtered.map((problem) => (

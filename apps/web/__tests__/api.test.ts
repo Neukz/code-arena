@@ -1,5 +1,10 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { ApiError, createSubmission, getProblem, listProblems } from "@/lib/api";
+import {
+  ApiError,
+  createSubmission,
+  getProblem,
+  listProblems,
+} from "@/lib/api";
 
 const fetchMock = vi.fn<typeof fetch>();
 
@@ -21,13 +26,19 @@ function jsonResponse(status: number, body: unknown): Response {
 
 test("turns the error envelope into an ApiError", async () => {
   fetchMock.mockResolvedValue(
-    jsonResponse(404, { error: { code: "not_found", message: "problem not found" } }),
+    jsonResponse(404, {
+      error: { code: "not_found", message: "problem not found" },
+    }),
   );
 
   const err = await getProblem("missing").catch((e: unknown) => e);
 
   expect(err).toBeInstanceOf(ApiError);
-  expect(err).toMatchObject({ status: 404, code: "not_found", message: "problem not found" });
+  expect(err).toMatchObject({
+    status: 404,
+    code: "not_found",
+    message: "problem not found",
+  });
 });
 
 test("falls back to a generic error when the body is not the envelope", async () => {
@@ -47,7 +58,9 @@ test("encodes the slug in the path", async () => {
 
   await getProblem("a/b");
 
-  expect(String(fetchMock.mock.calls[0][0])).toMatch(/\/api\/v1\/problems\/a%2Fb$/);
+  expect(String(fetchMock.mock.calls[0][0])).toMatch(
+    /\/api\/v1\/problems\/a%2Fb$/,
+  );
 });
 
 test("returns an empty list when the response has no data", async () => {
@@ -58,9 +71,15 @@ test("returns an empty list when the response has no data", async () => {
 
 test("posts a submission as JSON", async () => {
   fetchMock.mockResolvedValue(jsonResponse(202, { submission_id: "sub-1" }));
-  const request = { problem_id: "p", language_id: "python", source_code: "print(1)" };
+  const request = {
+    problem_id: "p",
+    language_id: "python",
+    source_code: "print(1)",
+  };
 
-  await expect(createSubmission(request)).resolves.toEqual({ submission_id: "sub-1" });
+  await expect(createSubmission(request)).resolves.toEqual({
+    submission_id: "sub-1",
+  });
 
   const [url, init] = fetchMock.mock.calls[0];
   expect(String(url)).toMatch(/\/api\/v1\/submissions$/);

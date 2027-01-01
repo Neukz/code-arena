@@ -42,7 +42,8 @@ export const programs: Record<LanguageId, Partial<Record<Outcome, string>>> = {
   javascript: {
     accepted:
       "const s = require('fs').readFileSync(0, 'utf8').trim();\nconsole.log([...s].reverse().join(''));",
-    wrong_answer: "process.stdout.write(require('fs').readFileSync(0, 'utf8'));",
+    wrong_answer:
+      "process.stdout.write(require('fs').readFileSync(0, 'utf8'));",
     runtime_error: "throw new Error('boom');",
     time_limit_exceeded: "for (;;) {}",
     memory_limit_exceeded:
@@ -52,8 +53,11 @@ export const programs: Record<LanguageId, Partial<Record<Outcome, string>>> = {
     accepted: goMain(`${goReadLine}\n${goReverse}`),
     wrong_answer: goMain(`${goReadLine}\n	fmt.Println(s)`),
     runtime_error: goMain(`	panic("boom")`, ""),
-    time_limit_exceeded: goMain(`	for {
-	}`, ""),
+    time_limit_exceeded: goMain(
+      `	for {
+	}`,
+      "",
+    ),
     // The limit is 512 MB; writing each page makes the memory resident.
     memory_limit_exceeded: goMain(
       `	b := make([]byte, 1<<30)

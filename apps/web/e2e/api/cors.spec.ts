@@ -4,7 +4,9 @@ import { WEB_URL } from "../support/env";
 const webOrigin = new URL(WEB_URL).origin;
 
 test("the web origin may call the API", async ({ request }) => {
-  const res = await request.get("/api/v1/problems", { headers: { origin: webOrigin } });
+  const res = await request.get("/api/v1/problems", {
+    headers: { origin: webOrigin },
+  });
   expect(res.headers()["access-control-allow-origin"]).toBe(webOrigin);
 
   const preflight = await request.fetch("/api/v1/submissions", {
@@ -21,6 +23,8 @@ test("the web origin may call the API", async ({ request }) => {
 });
 
 test("another origin may not", async ({ request }) => {
-  const res = await request.get("/api/v1/problems", { headers: { origin: "https://evil.example" } });
+  const res = await request.get("/api/v1/problems", {
+    headers: { origin: "https://evil.example" },
+  });
   expect(res.headers()).not.toHaveProperty("access-control-allow-origin");
 });

@@ -103,7 +103,12 @@ test("shows the API error and re-enables submit", async () => {
 test("shows the saved language and draft after hydrating server-rendered HTML", async () => {
   const twoLanguages: Language[] = [
     { id: "go", display_name: "Go", memory_limit_mb: 512, timeout_seconds: 30 },
-    { id: "javascript", display_name: "JavaScript", memory_limit_mb: 256, timeout_seconds: 10 },
+    {
+      id: "javascript",
+      display_name: "JavaScript",
+      memory_limit_mb: 256,
+      timeout_seconds: 10,
+    },
   ];
   const form = <SubmitForm problem={problem} languages={twoLanguages} />;
   // The server has no sessionStorage, so it renders the defaults.
@@ -134,9 +139,11 @@ test("shows the saved language and draft after hydrating server-rendered HTML", 
 test("keeps working with the latest values when sessionStorage cannot store them", async () => {
   const user = userEvent.setup();
   // A full or disabled storage: every write throws.
-  const setItem = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
-    throw new DOMException("quota exceeded", "QuotaExceededError");
-  });
+  const setItem = vi
+    .spyOn(Storage.prototype, "setItem")
+    .mockImplementation(() => {
+      throw new DOMException("quota exceeded", "QuotaExceededError");
+    });
   vi.mocked(createSubmission).mockResolvedValue({ submission_id: "sub-3" });
   const otherProblem = { ...problem, id: "problem-quota" };
 

@@ -23,7 +23,10 @@ export function SubmitForm({
 }) {
   const router = useRouter();
   const defaultLanguage = languages[0]?.id ?? "";
-  const [storedLanguage, setLanguageId] = useSessionStorage(LANGUAGE_STORAGE_KEY, defaultLanguage);
+  const [storedLanguage, setLanguageId] = useSessionStorage(
+    LANGUAGE_STORAGE_KEY,
+    defaultLanguage,
+  );
   const languageId =
     storedLanguage && languages.some((l) => l.id === storedLanguage)
       ? storedLanguage
