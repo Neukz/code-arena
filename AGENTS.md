@@ -10,6 +10,7 @@ Prerequisites: Go (the version in [`go.mod`](go.mod)), Docker with Compose, [Tas
 
 ```bash
 cp .env.example .env
+git config blame.ignoreRevsFile .git-blame-ignore-revs   # git blame skips reformat-only commits
 cd apps/web && pnpm install && cd -
 task go:images
 ```
@@ -21,6 +22,7 @@ All commands go through [Task](https://taskfile.dev). The root [`Taskfile.yml`](
 ```bash
 task ci                  # full local CI gate: build, generated-code check, lint, images, tests, web checks, compose config
 task build | test | lint
+task web:format          # format the frontend with Prettier (task web:format:check only checks)
 task check:generated     # fail if sqlc output, the OpenAPI spec or the frontend API types are stale
 task go:images           # build the executor images (needed by sandbox and worker tests)
 task web:e2e             # end-to-end tests against a running stack started with raised rate limits (see Testing)
@@ -82,7 +84,8 @@ cd apps/web && pnpm exec playwright test e2e/api/verdicts.spec.ts --project=api
 - **Generated code** ([`internal/db`](internal/db), [`openapi/`](openapi), [`apps/web/types/api.ts`](apps/web/types/api.ts)) is committed. Regenerate it in the same change as the query, model or annotation that affects it; CI fails when it is stale.
 - **Versions:** prefer the latest stable or LTS releases and don't hard-pin, except Postgres (`postgres:18.6-alpine`), the tools in [`tools/go.mod`](tools/go.mod), and golangci-lint in CI, which match the maintainer's local versions. Keep the goose library version in [`go.mod`](go.mod) equal to the one in `tools/go.mod`.
 - **Dependencies and config files** are added with their official commands (`go get`, `pnpm add`, `create-*`), not by hand.
-- **Lint:** `golangci-lint` with `gosec`. Silence a finding only with a justified `// #nosec Gxxx` comment.
+- **Formatting:** Go code is formatted by `gofmt` (checked by `golangci-lint`), frontend code by Prettier (checked by `task web:format:check`, with Tailwind classes sorted). A commit that only reformats is listed in [`.git-blame-ignore-revs`](.git-blame-ignore-revs).
+- **Lint:** `golangci-lint` with `gosec` for Go, ESLint for the frontend. Silence a finding only with a justified `// #nosec Gxxx` comment.
 - **Comments:** short, and only where the code does not explain itself.
 - **API:** JSON fields are snake_case; errors use `{"error":{"code","message"}}`; input is validated before any database write.
 - **Docs:** update [`docs/architecture.md`](docs/architecture.md) or [`docs/threat-model.md`](docs/threat-model.md) in the same PR when behaviour they describe changes. Record significant decisions as a new ADR; never rewrite an accepted one.

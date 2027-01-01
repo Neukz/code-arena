@@ -23,19 +23,6 @@ Two ways to build it; weigh them first:
 
 ## CI and delivery
 
-### Format the frontend with Prettier
-
-Go formatting is enforced: `golangci-lint` runs `gofmt` (see [`.golangci.yml`](../.golangci.yml)), so an unformatted Go file fails CI. The frontend has ESLint but no formatter, so its formatting depends on each editor. Add Prettier (a new dependency, **ask first**) as the formatter and keep ESLint for code quality, the same split as `gofmt` and `golangci-lint`. Biome would be faster and could replace both, but it does not cover `eslint-config-next`'s Next.js and React Compiler rules (such as `react-hooks/set-state-in-effect`), so it would replace the formatter only, and Prettier is the standard for that.
-
-- [ ] Prettier is configured in `apps/web` with `eslint-config-prettier`, so ESLint and Prettier never disagree; `prettier-plugin-tailwindcss` sorts Tailwind classes.
-- [ ] One commit reformats every frontend file and nothing else, and is listed in `.git-blame-ignore-revs` so `git blame` skips it.
-- [ ] `pnpm format` writes and `pnpm format:check` checks; `task web:format` and a check in `task ci` run them.
-- [ ] The `web` CI job runs `pnpm format:check` as a step (no new job).
-
-**Verify:** `cd apps/web && pnpm format:check`; an unformatted file fails the `web` job.
-**Files:** `apps/web/package.json`, `apps/web/.prettierrc`, `apps/web/.prettierignore`, `apps/web/eslint.config.mjs`, `apps/web/Taskfile.yml`, `Taskfile.yml`, `.github/workflows/ci.yml`, `.git-blame-ignore-revs`
-**Ask first:** new dependencies; a change to the root `task ci`.
-
 ### CI structure and test coverage
 
 The `go` job runs build, generated-code checks, lint, image builds and tests one after another; `web`, `e2e` and `docker-compose` run beside it.

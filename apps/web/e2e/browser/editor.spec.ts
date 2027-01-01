@@ -1,5 +1,10 @@
 import { expect, test } from "@playwright/test";
-import { editorLanguage, editorText, setEditorCode, waitForHydration } from "../support/editor";
+import {
+  editorLanguage,
+  editorText,
+  setEditorCode,
+  waitForHydration,
+} from "../support/editor";
 
 test.beforeEach(async ({ page }) => {
   await page.goto("/problems/reverse-string");
@@ -22,5 +27,7 @@ test("the draft and the language survive a reload", async ({ page }) => {
   await page.reload();
 
   await expect(page.getByLabel("Language")).toHaveValue("javascript");
-  await expect.poll(() => editorText(page), { timeout: 30_000 }).toContain("console.log('draft kept');");
+  await expect
+    .poll(() => editorText(page), { timeout: 30_000 })
+    .toContain("console.log('draft kept');");
 });

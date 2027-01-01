@@ -17,7 +17,7 @@ export function LanguageSelect({
       <select
         value={value}
         onChange={(e) => onChange(e.target.value)}
-        className="rounded-md border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-sm text-zinc-100 focus:outline-hidden focus:ring-2 focus:ring-zinc-400"
+        className="rounded-md border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-sm text-zinc-100 focus:ring-2 focus:ring-zinc-400 focus:outline-hidden"
       >
         {languages.map((lang) => (
           <option key={lang.id} value={lang.id}>

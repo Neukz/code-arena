@@ -36,7 +36,7 @@ export function ProblemDetail({
           {problem.title}
         </h1>
 
-        <article className="prose prose-zinc max-w-none dark:prose-invert">
+        <article className="prose prose-zinc dark:prose-invert max-w-none">
           <ReactMarkdown remarkPlugins={[remarkGfm]}>
             {problem.description}
           </ReactMarkdown>

@@ -4,7 +4,9 @@ import { programs } from "../support/programs";
 
 const order = ["pending", "running", "completed"];
 
-test("a submission moves forward from pending to completed", async ({ request }) => {
+test("a submission moves forward from pending to completed", async ({
+  request,
+}) => {
   const problem = await getProblem(request, "reverse-string");
   const id = await submit(request, {
     problem_id: problem.id,
@@ -13,7 +15,9 @@ test("a submission moves forward from pending to completed", async ({ request })
   });
 
   const seen: string[] = [];
-  const result = await waitForResult(request, id, (status) => seen.push(status));
+  const result = await waitForResult(request, id, (status) =>
+    seen.push(status),
+  );
 
   expect(result.status).toBe("completed");
   expect(result.id).toBe(id);

@@ -1,0 +1,15 @@
+# Generated
+types/api.ts
+next-env.d.ts
+pnpm-lock.yaml
+
+# Build and test output
+.next/
+out/
+build/
+playwright-report/
+test-results/
+blob-report/
+
+# Kept in the same style as the root Taskfile
+Taskfile.yml

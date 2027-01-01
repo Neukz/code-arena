@@ -28,7 +28,9 @@ for (const language of languages) {
         if (outcome === "accepted" || outcome === "wrong_answer") {
           expect(first.execution_time_ms).toBeGreaterThanOrEqual(0);
           expect(first.memory_used_mb).toBeGreaterThan(0);
-          expect(first.stdout?.trim()).toBe(outcome === "accepted" ? "olleh" : "hello");
+          expect(first.stdout?.trim()).toBe(
+            outcome === "accepted" ? "olleh" : "hello",
+          );
         }
         if (outcome === "memory_limit_exceeded") {
           expect(first.memory_used_mb).toBeGreaterThan(0);

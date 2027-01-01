@@ -1,0 +1,5 @@
+# Commits that only reformat code; git blame skips them.
+# Set up locally with: git config blame.ignoreRevsFile .git-blame-ignore-revs
+
+# style: reformat the frontend with prettier
+28a3c1b2b091fdcfd09b894b5c0a546c162c0f76

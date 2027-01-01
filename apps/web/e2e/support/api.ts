@@ -8,7 +8,10 @@ import type {
 } from "@/types";
 import { API_URL } from "./env";
 
-export async function getProblem(request: APIRequestContext, slug: string): Promise<ProblemDetail> {
+export async function getProblem(
+  request: APIRequestContext,
+  slug: string,
+): Promise<ProblemDetail> {
   const res = await request.get(`${API_URL}/api/v1/problems/${slug}`);
   expect(res.status(), `GET problem ${slug}`).toBe(200);
   return (await res.json()) as ProblemDetail;
@@ -18,7 +21,9 @@ export async function submit(
   request: APIRequestContext,
   body: CreateSubmissionRequest,
 ): Promise<string> {
-  const res = await request.post(`${API_URL}/api/v1/submissions`, { data: body });
+  const res = await request.post(`${API_URL}/api/v1/submissions`, {
+    data: body,
+  });
   expect(res.status(), `POST submission: ${await res.text()}`).toBe(202);
   return ((await res.json()) as CreateSubmissionResponse).submission_id;
 }
@@ -48,7 +53,11 @@ export async function waitForResult(
         onStatus?.(last.status);
         return terminal.has(last.status);
       },
-      { message: `submission ${id} did not finish`, timeout: 200_000, intervals: [250, 500, 1000] },
+      {
+        message: `submission ${id} did not finish`,
+        timeout: 200_000,
+        intervals: [250, 500, 1000],
+      },
     )
     .toBe(true);
   return last!;

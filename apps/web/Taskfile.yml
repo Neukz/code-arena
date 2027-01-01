@@ -28,6 +28,16 @@ tasks:
     cmds:
       - pnpm lint
 
+  format:
+    desc: Format frontend code with Prettier
+    cmds:
+      - pnpm format
+
+  format:check:
+    desc: Fail if any frontend file is not formatted with Prettier
+    cmds:
+      - pnpm format:check
+
   typecheck:
     desc: Typecheck frontend code
     cmds:
